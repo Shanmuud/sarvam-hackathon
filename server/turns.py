@@ -155,7 +155,8 @@ class Calls:
                 unsent = range(len(batch))
 
         if heard:
-            warning = keywords.reason(transcript) or earlier
+            flag = keywords.flag(transcript)
+            warning = agent.FLAGS[flag][1] if flag else earlier
             text, done = agent.respond(transcript, language, warning)
         else:
             text, done = agent.REPEAT.get(language, agent.REPEAT["en-IN"]), False

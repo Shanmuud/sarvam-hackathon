@@ -80,7 +80,9 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
     @app.exception_handler(sarvam.SarvamError)
     def sarvam_failed(request: Request, exc: sarvam.SarvamError):
         log.warning("Sarvam call failed: %s", exc)
-        return JSONResponse({"detail": "Sarvam API call failed"}, status_code=502)
+        # What Sarvam said stays in the log.
+        status = f" (HTTP {exc.status})" if exc.status else ""
+        return JSONResponse({"detail": f"Sarvam request failed{status}"}, status_code=502)
 
     @app.post("/api/calls")
     def start_call(request: Request):

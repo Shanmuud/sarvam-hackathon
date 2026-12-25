@@ -1,8 +1,6 @@
 """An instant check for the words scams are made of. Prism's score arrives too late for this turn's reply."""
 import re
 
-from server.agent import FLAGS
-
 
 def _word(pattern: str) -> str:
     # Not \b: code-mixed speech glues Indic suffixes onto English words ("OTPని").
@@ -40,10 +38,27 @@ PHRASES = [  # Prism's flag names, most specific first
         r"ఎవరిక[ిీ] చెప్ప(?:కండి|కు|కూడదు|ొద్దు|వద్దు)",
     ])),
 ]
-COMPILED = [(FLAGS[flag][1], re.compile(pattern, re.IGNORECASE)) for flag, pattern in PHRASES]
+COMPILED = [(flag, re.compile(pattern, re.IGNORECASE)) for flag, pattern in PHRASES]
+
+# An OTP at the door is uncertain rather than a scam, unless any of the second list comes with it.
+DELIVERY = re.compile(
+    r"(?<![a-z])(?:amazon|flipkart|meesho|myntra|delivery|your order)|डिलीवरी|डिलिवरी|ऑर्डर|డెలివరీ|ఆర్డర్",
+    re.IGNORECASE,
+)
+NOT_A_DELIVERY = re.compile("|".join([
+    _word("bank|upi|kyc|rbi|cbi|pin(?![\\s-]*code)|cvv|card"),
+    "police|officer|customs|release|account|refund|pay|charge|rupees|₹|money|loan|prize|lottery|link",
+    "arrest|password|seized",
+    "बैंक|पुलिस|खाता|कस्टम|पैसे|బ్యాంక్|పోలీస్|ఖాతా|కస్టమ్స్|డబ్బు",
+]), re.IGNORECASE)
 
 
-def reason(transcript: list[dict]) -> str:
-    """Why the caller's words so far call for care, or empty."""
+def flag(transcript: list[dict]) -> str:
+    """The warning sign in the caller's words so far, by Prism's flag name, or empty."""
     said = "\n".join(line["text"] for line in transcript if line["role"] == "caller")
-    return next((why for why, pattern in COMPILED if pattern.search(said)), "")
+    hits = [flag for flag, pattern in COMPILED if pattern.search(said)]
+    if not hits:
+        return ""
+    if hits == ["otp"] and DELIVERY.search(said) and not NOT_A_DELIVERY.search(said):
+        return "delivery_otp"
+    return hits[0]

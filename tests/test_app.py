@@ -129,9 +129,9 @@ def say(client, call_id, audio=WAV):
 def test_start_greets_and_caches_tts(client, fake):
     first, second = start(client), start(client)
     assert set(first) == {"call_id", "reply_text", "reply_audio_b64", "language"}
-    assert first["reply_text"] == "Haan ji, kaun bol raha hai?"
+    assert first["reply_text"] == agent.GREETING
     assert first["language"] == "hi-IN"
-    assert base64.b64decode(first["reply_audio_b64"]).decode() == "hi-IN:Haan ji, kaun bol raha hai?"
+    assert base64.b64decode(first["reply_audio_b64"]).decode() == f"hi-IN:{agent.GREETING}"
     assert first["call_id"] != second["call_id"]
     assert fake.count("/text-to-speech") == 1
 
@@ -588,7 +588,7 @@ def test_unusable_chat_reply_fails_the_turn(client, fake, reply):
     call_id = start(client)["call_id"]
     r = say(client, call_id)
     assert r.status_code == 502
-    assert r.json() == {"detail": "Sarvam API call failed"}
+    assert r.json() == {"detail": "Sarvam request failed"}
     assert len(get_call(client, call_id)["transcript"]) == 1
 
 
@@ -656,7 +656,7 @@ def test_rejected_upload_that_cannot_be_converted_is_502(client, fake, monkeypat
     call_id = start(client)["call_id"]
     r = say(client, call_id, WEBM)
     assert r.status_code == 502
-    assert r.json() == {"detail": "Sarvam API call failed"}
+    assert r.json() == {"detail": "Sarvam request failed (HTTP 400)"}
     assert fake.count("/speech-to-text") == 1
 
 
@@ -681,7 +681,7 @@ def test_missing_api_key_is_502_without_leaking(client, fake, env_file, content)
         env_file.write_text(content, encoding="utf-8")
     r = client.post("/api/calls")
     assert r.status_code == 502
-    assert r.json() == {"detail": "Sarvam API call failed"}
+    assert r.json() == {"detail": "Sarvam request failed"}
     assert fake.requests == []
 
 

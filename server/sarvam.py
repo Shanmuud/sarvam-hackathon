@@ -74,6 +74,9 @@ def chat(messages: list[dict], model: str = CHAT_MODEL) -> str:
     body = {"model": model, "messages": messages}
     if model == CHAT_MODEL:
         body["reasoning_effort"] = None  # sarvam-105b reasons unless told not to
+    else:
+        # Left free, the conversation model answers in plain text some of the time.
+        body["response_format"] = {"type": "json_object"}
     data = _post("/v1/chat/completions", json=body)
     try:
         content = data["choices"][0]["message"]["content"]

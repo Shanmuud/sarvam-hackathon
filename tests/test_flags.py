@@ -12,6 +12,7 @@ REASONS = {
     "safe_custody": "asked to move money to a 'safe' account",
     "pin_receive": "asked to enter a PIN to receive money",
     "contraband_parcel": "claims a parcel holds contraband",
+    "delivery_otp": "delivery OTP: check the shop and item",
 }
 OLD_FLAGS = {"otp", "money", "identity", "threat", "official", "sales", "none"}
 
