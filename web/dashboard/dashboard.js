@@ -2,6 +2,9 @@
 
 const POLL_MS = 1500;
 const MOCK = new URLSearchParams(location.search).get('mock') === '1';
+const SUMMARY_WAIT_MS = 45000; // After this, "writing the summary" becomes an offer to retry.
+const TOKEN_KEY = 'haanjiOwnerToken';
+const BLOCKED_KEY = 'haanjiBlocked';
 
 const LANGUAGES = {
   as: 'Assamese', bn: 'Bengali', en: 'English', gu: 'Gujarati', hi: 'Hindi',
@@ -11,6 +14,17 @@ const LANGUAGES = {
 
 const VERDICTS = { genuine: 'Genuine', spam: 'Spam', scam: 'Scam' };
 
+const SUMMARY_NOTES = {
+  pending: 'Haan Ji is writing the summary',
+  late: 'The summary is taking longer than usual.',
+  failed: 'The summary could not be written.',
+  empty: 'The caller did not say anything, so there is nothing to summarise.',
+};
+const ENDED_BY = {
+  owner: 'You ended this call. Haan Ji warned the caller first.',
+  caller: 'The caller hung up.',
+};
+
 const SPEAKERS = { agent: 'Haan Ji', caller: 'Caller', owner: 'You' };
 
 const QUICK_REPLIES = [
@@ -19,6 +33,10 @@ const QUICK_REPLIES = [
   "Not interested, please don't call again",
 ];
 const MAX_MESSAGE_CHARS = 500;
+const SEND_ERRORS = {
+  409: 'The call has already ended',
+  429: 'Wait until your earlier messages are spoken',
+};
 
 // Live scam score: the meter turns amber at the first, red (with the banner) at the second.
 const RISK_CAUTION = 0.35;
@@ -35,6 +53,24 @@ function el(tag, className, text) {
   if (className) node.className = className;
   if (text != null) node.textContent = text;
   return node;
+}
+
+const capitalise = (text) => (text ? text.charAt(0).toUpperCase() + text.slice(1) : '');
+
+function readStored(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Private mode: the value then lasts for this visit only.
+  }
 }
 
 function languageName(value) {
@@ -92,7 +128,15 @@ function toast(message) {
 
 /* ---------- shared pieces ---------- */
 
-const blocked = new Set();
+function readBlocked() {
+  try {
+    return new Set(JSON.parse(readStored(BLOCKED_KEY) || '[]'));
+  } catch {
+    return new Set();
+  }
+}
+
+const blocked = readBlocked();
 
 function paintBlock(button) {
   const on = blocked.has(button.dataset.block);
@@ -115,6 +159,7 @@ function actionRow(call) {
   block.addEventListener('click', () => {
     const id = block.dataset.block;
     if (blocked.has(id)) blocked.delete(id); else blocked.add(id);
+    writeStored(BLOCKED_KEY, JSON.stringify([...blocked]));
     document.querySelectorAll('[data-block]').forEach(paintBlock);
     toast(blocked.has(id) ? 'Caller blocked' : 'Caller unblocked');
   });
@@ -145,33 +190,92 @@ function confidenceBar(summary, verdict) {
   return wrap;
 }
 
+// When each unfinished summary was first seen, and which have waited too long.
+const pendingSince = new Map();
+const overdue = new Set();
+
+// ready, pending, late, failed or empty. A server without summary_status only gives the summary.
+function summaryState(call) {
+  if (verdictOf(call)) return 'ready';
+  const status = call.summary_status;
+  if (status === 'empty' || status === 'failed') return status;
+  if (status === 'ready') return 'failed';
+  if (!status && !call.transcript?.some((message) => message.role === 'caller')) return 'empty';
+  if (!pendingSince.has(call.call_id)) pendingSince.set(call.call_id, Date.now());
+  return overdue.has(call.call_id) ? 'late' : 'pending';
+}
+
+function checkOverdue() {
+  let changed = false;
+  for (const [id, since] of pendingSince) {
+    if (overdue.has(id) || Date.now() - since < SUMMARY_WAIT_MS) continue;
+    overdue.add(id);
+    changed = true;
+  }
+  if (changed) paint();
+}
+
+async function retrySummary(call) {
+  const id = call.call_id;
+  pendingSince.delete(id);
+  overdue.delete(id);
+  upsert({ ...call, summary_status: 'pending' });
+  try {
+    upsert(await source.retrySummary(id));
+  } catch (error) {
+    console.warn('Could not retry the summary:', error.message);
+    if (!hideIfMissing(error, 'retry')) toast('Could not retry. Please try again');
+    upsert({ ...(calls.get(id) || call), summary_status: 'failed' });
+  }
+}
+
+function verdictLabel(call) {
+  const state = summaryState(call);
+  if (state === 'ready') return VERDICTS[verdictOf(call)];
+  return state === 'pending' ? 'Checking' : 'No verdict';
+}
+
 function summaryBody(call) {
   const body = el('div', 'summary');
-  const verdict = verdictOf(call);
+  const state = summaryState(call);
 
-  if (!verdict) {
-    const pending = el('p', 'pending', 'Haan Ji is writing the summary');
-    pending.append(el('span', 'dots'));
-    body.append(pending);
-    return body;
+  if (state === 'ready') {
+    const { two_line: twoLine, who, what } = call.summary;
+    if (twoLine) body.append(el('p', 'two-line', twoLine));
+
+    const facts = el('dl', 'facts');
+    for (const [label, value] of [['Who', who], ['What', what]]) {
+      if (!value) continue;
+      facts.append(el('dt', '', label), el('dd', '', value));
+    }
+    body.append(facts);
+
+    const bar = confidenceBar(call.summary, verdictOf(call));
+    if (bar) body.append(bar);
+  } else {
+    const note = el('p', 'pending', SUMMARY_NOTES[state]);
+    note.setAttribute('role', 'status');
+    if (state === 'pending') note.append(el('span', 'dots'));
+    body.append(note);
   }
 
+  if (state === 'failed' || state === 'late') {
+    const retry = el('button', 'btn retry', 'Retry summary');
+    retry.type = 'button';
+    retry.addEventListener('click', () => {
+      // The button is redrawn away, so the keyboard stays on the card's summary.
+      const slot = retry.closest('.summary-slot');
+      void retrySummary(call);
+      slot?.focus();
+    });
+    body.append(retry);
+  }
+
+  if (ENDED_BY[call.ended_by]) body.append(el('p', 'ended-by', ENDED_BY[call.ended_by]));
   for (const { text } of call.pending_owner_messages || []) {
     body.append(el('p', 'undelivered', `Not delivered before the call ended: ${text}`));
   }
 
-  const { two_line: twoLine, who, what } = call.summary;
-  if (twoLine) body.append(el('p', 'two-line', twoLine));
-
-  const facts = el('dl', 'facts');
-  for (const [label, value] of [['Who', who], ['What', what]]) {
-    if (!value) continue;
-    facts.append(el('dt', '', label), el('dd', '', value));
-  }
-  body.append(facts);
-
-  const bar = confidenceBar(call.summary, verdict);
-  if (bar) body.append(bar);
   body.append(actionRow(call));
   return body;
 }
@@ -193,10 +297,12 @@ function createTranscript() {
         box.append(bubble);
         changed = true;
       }
-      if (bubble.dataset.role !== role) {
+      // The server marks an owner reply it could not speak, and gives up on it.
+      const speaker = message.failed ? `${SPEAKERS[role]} · not delivered` : SPEAKERS[role];
+      if (bubble.dataset.role !== role || bubble.firstElementChild.textContent !== speaker) {
         bubble.dataset.role = role;
         bubble.className = `bubble ${role}`;
-        bubble.firstElementChild.textContent = SPEAKERS[role];
+        bubble.firstElementChild.textContent = speaker;
       }
       const text = bubble.lastElementChild;
       if (text.textContent !== message.text) {
@@ -212,7 +318,9 @@ function createTranscript() {
   return { el: box, update };
 }
 
-const signature = (call) => JSON.stringify([call.status, call.summary]);
+const signature = (call) => JSON.stringify(
+  [call.status, call.summary, summaryState(call), call.ended_by, call.pending_owner_messages],
+);
 
 /* ---------- live risk and takeover ---------- */
 
@@ -249,9 +357,9 @@ function createRiskMeter() {
     box.dataset.level = level;
     value.textContent = text;
     fill.style.width = percent(risk.scam);
-    reason.textContent = risk.reason || '';
+    reason.textContent = capitalise(risk.reason);
     meter.setAttribute('aria-valuenow', String(Math.round(risk.scam * 100)));
-    meter.setAttribute('aria-valuetext', [text, risk.reason].filter(Boolean).join(', '));
+    meter.setAttribute('aria-valuetext', [text, reason.textContent].filter(Boolean).join(', '));
   }
 
   return { el: box, update };
@@ -277,28 +385,36 @@ function createTakeover(callId, onSent) {
   submit.type = 'submit';
   form.append(input, submit);
 
+  const failure = el('p', 'send-error');
+  failure.setAttribute('role', 'alert');
+  failure.hidden = true;
+
   const buttons = [submit];
   let sending = false;
 
+  // aria-disabled rather than disabled, so the pressed button keeps keyboard focus.
+  function setSending(on) {
+    sending = on;
+    buttons.forEach((button) => button.setAttribute('aria-disabled', String(on)));
+  }
+
   async function send(text) {
     if (sending || !text) return false;
-    sending = true;
-    buttons.forEach((button) => { button.disabled = true; });
+    setSending(true);
+    failure.hidden = true;
     try {
       // The server answers after any turn in progress, so this can take a few seconds.
-      const call = await sendOwnerMessage(callId, text);
+      const call = await source.sendOwnerMessage(callId, text);
       toast('Haan Ji will say it in the caller’s language');
       onSent(call);
       return true;
     } catch (error) {
       console.warn('Could not send the message:', error.message);
-      toast(error.status === 409 ? 'The call has already ended'
-        : error.status === 429 ? 'Wait until your earlier messages are spoken'
-          : 'Could not send. Please try again');
+      failure.textContent = SEND_ERRORS[error.status] || 'Could not send. Please try again';
+      failure.hidden = false;
       return false;
     } finally {
-      sending = false;
-      buttons.forEach((button) => { button.disabled = false; });
+      setSending(false);
     }
   }
 
@@ -317,7 +433,7 @@ function createTakeover(callId, onSent) {
     if (await send(text) && input.value.trim() === text) input.value = '';
   });
 
-  box.append(label, chips, form, waiting);
+  box.append(label, chips, form, failure, waiting);
 
   let seen;
   function update(pending = []) {
@@ -356,7 +472,7 @@ function liveCard(call) {
   const transcript = createTranscript();
   transcript.el.setAttribute('aria-live', 'polite');
   const turn = el('p', 'turn');
-  const takeover = createTakeover(call.call_id, (next) => update(next));
+  const takeover = createTakeover(call.call_id, upsert);
   card.append(head, title, wave, meter.el, transcript.el, turn, takeover.el);
 
   function tick() {
@@ -379,6 +495,13 @@ function liveCard(call) {
   return { el: card, update, tick };
 }
 
+// The slot is redrawn when the call changes. It can take focus when its Retry button goes.
+function summarySlot() {
+  const slot = el('div', 'summary-slot');
+  slot.tabIndex = -1;
+  return slot;
+}
+
 function freshCard(call) {
   const card = el('article', 'card summary-card');
   const top = el('div', 'card-top');
@@ -386,22 +509,23 @@ function freshCard(call) {
   const meta = el('span', 'meta');
   top.append(tag, meta);
 
-  const slot = el('div');
+  const slot = summarySlot();
+  const aftercare = createAftercare(call.call_id);
   const details = el('details', 'details');
   const transcript = createTranscript();
   details.append(el('summary', '', 'Transcript'), transcript.el);
-  card.append(top, slot, details);
+  card.append(top, slot, aftercare.el, details);
 
   let seen;
   function update(next) {
-    const verdict = verdictOf(next);
-    card.dataset.verdict = verdict || 'pending';
-    tag.textContent = verdict ? VERDICTS[verdict] : 'Checking';
+    card.dataset.verdict = verdictOf(next) || 'pending';
+    tag.textContent = verdictLabel(next);
     meta.textContent = [languageName(next.language), formatWhen(next.started_at)].filter(Boolean).join(' · ');
     if (seen !== signature(next)) {
       seen = signature(next);
       slot.replaceChildren(summaryBody(next));
     }
+    aftercare.update(next, summaryState(next));
     transcript.update(next.transcript);
   }
 
@@ -427,9 +551,10 @@ function historyItem(call) {
 
   const panel = el('div', 'panel');
   panel.hidden = true;
-  const slot = el('div');
+  const slot = summarySlot();
+  const aftercare = createAftercare(call.call_id);
   const transcript = createTranscript();
-  panel.append(slot, el('h3', 'panel-title', 'Transcript'), transcript.el);
+  panel.append(slot, aftercare.el, el('h3', 'panel-title', 'Transcript'), transcript.el);
   item.append(toggle, panel);
 
   toggle.addEventListener('click', () => {
@@ -439,9 +564,8 @@ function historyItem(call) {
 
   let seen;
   function update(next) {
-    const verdict = verdictOf(next);
-    item.dataset.verdict = verdict || 'pending';
-    tag.textContent = verdict ? VERDICTS[verdict] : 'Checking';
+    item.dataset.verdict = verdictOf(next) || 'pending';
+    tag.textContent = verdictLabel(next);
     who.textContent = next.summary?.who || 'Unknown caller';
     line.textContent = next.summary?.what || next.transcript?.at(-1)?.text || '';
     when.textContent = formatWhen(next.started_at);
@@ -450,6 +574,7 @@ function historyItem(call) {
       seen = signature(next);
       slot.replaceChildren(summaryBody(next));
     }
+    aftercare.update(next, summaryState(next));
     transcript.update(next.transcript);
   }
 
@@ -502,6 +627,7 @@ function render(calls) {
   $('history-empty').hidden = past.length > 0;
   setStatus(live.length ? 'live' : 'ready', live.length ? 'On a call' : 'On duty');
 
+  updateAlert(calls);
   checkForScams(calls);
 }
 
@@ -531,14 +657,50 @@ function checkForScams(calls) {
   }
 }
 
+let alertLive = false;
+const hangupRequested = new Set();
+
+function paintHangup() {
+  const asked = hangupRequested.has(alertCallId);
+  const button = $('hangup');
+  button.textContent = asked ? 'Ending the call…' : 'Warn & hang up';
+  button.setAttribute('aria-disabled', String(asked));
+}
+
+async function warnAndHangUp() {
+  const id = alertCallId;
+  if (!id || hangupRequested.has(id)) return;
+  hangupRequested.add(id);
+  $('hangup-error').hidden = true;
+  paintHangup();
+  try {
+    upsert(await source.hangup(id));
+  } catch (error) {
+    console.warn('Could not hang up:', error.message);
+    hangupRequested.delete(id);
+    paintHangup();
+    if (hideIfMissing(error, 'hangup')) return;
+    $('hangup-error').textContent = error.status === 409
+      ? 'The call has already ended.' : 'Could not hang up. Please try again.';
+    $('hangup-error').hidden = false;
+  }
+}
+
 function raiseAlert(call) {
+  // A finished call never replaces a live warning, which holds the hang up button.
+  if (call.status !== 'live' && alertLive && !$('alert').hidden) return;
   alertCallId = call.call_id;
-  const live = call.status === 'live';
-  const message = live
-    ? `On the line now: ${call.live_risk.reason || 'suspicious caller'}. Do not share any codes or money.`
+  alertLive = call.status === 'live';
+  const reason = capitalise((call.live_risk?.reason || 'suspicious caller').trim().replace(/[.!]+$/, ''));
+  const message = alertLive
+    ? `On the line now. ${reason}. Do not share any codes or money.`
     : call.summary.two_line || call.summary.what || 'Do not share any codes or money.';
-  $('alert-title').textContent = live ? 'Likely scam call in progress' : 'Scam call detected';
+  $('alert-title').textContent = alertLive ? 'Likely scam call in progress' : 'Scam call detected';
   $('alert-body').textContent = message;
+  $('hangup').hidden = !alertLive;
+  $('hangup-note').hidden = !alertLive;
+  $('hangup-error').hidden = true;
+  paintHangup();
   $('alert').hidden = false;
 
   if ('Notification' in window && Notification.permission === 'granted') {
@@ -550,10 +712,18 @@ function raiseAlert(call) {
   }
 }
 
+// A "call in progress" warning goes away with the call.
+function updateAlert(list) {
+  if (!alertLive || $('alert').hidden) return;
+  if (!list.some((call) => call.call_id === alertCallId && call.status === 'live')) $('alert').hidden = true;
+}
+
 $('alert-close').addEventListener('click', () => { $('alert').hidden = true; });
+$('hangup').addEventListener('click', warnAndHangUp);
 
 $('alert-view').addEventListener('click', () => {
-  $('alert').hidden = true;
+  // A live warning stays up, because it holds the hang up button.
+  if (!alertLive) $('alert').hidden = true;
   const view = freshViews.get(alertCallId) || liveViews.get(alertCallId) || historyViews.get(alertCallId);
   view?.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
@@ -569,189 +739,169 @@ function setupNotifications() {
   });
 }
 
-/* ---------- mock data (?mock=1) ---------- */
+/* ---------- server ---------- */
 
-function createMock() {
-  const start = Date.now();
-  const ago = (minutes) => new Date(start - minutes * 60000).toISOString();
-  const at = (seconds) => new Date(start + seconds * 1000).toISOString();
-  const agent = (text) => ({ role: 'agent', text });
-  const caller = (text) => ({ role: 'caller', text });
-
-  const script = [
-    [1, agent('నమస్కారం, నేను Haan Ji. ఫోన్ యజమాని తరఫున మాట్లాడుతున్నాను. మీరు ఎవరు?')],
-    [3.5, caller('హలో, నేను కొరియర్ కంపెనీ నుంచి మాట్లాడుతున్నాను. మీ పేరు మీద ఒక parcel వచ్చింది.')],
-    [6.5, agent('సరే. ఏ కొరియర్ కంపెనీ? Tracking number చెప్పగలరా?')],
-    [9.5, caller('Tracking number is not needed. Your parcel is stuck, and it will be returned today.')],
-    [12.5, agent('I see. What do you need from the owner?')],
-    [15, caller('మీ ఫోన్‌కి ఒక OTP వస్తుంది. ఆ ఆరు అంకెలు వెంటనే చెప్పండి.')],
-    [18, agent('క్షమించండి, OTP ఎవరికీ చెప్పము. Parcel కోసం ఫోన్‌లో OTP అవసరం లేదు.')],
-    [25, caller('Tell me the OTP now, or a police case will be filed in your name!')],
-    [28, agent('OTP ఇవ్వడం కుదరదు. ఈ కాల్ గురించి యజమానికి చెప్తాను. ధన్యవాదాలు.')],
-  ];
-  // [second, scam score, reason], one per caller turn.
-  const risks = [
-    [3.5, 0.12, 'no warning signs'],
-    [9.5, 0.46, 'threatens or rushes'],
-    [15, 0.86, 'asked for OTP, PIN or password'],
-    [25, 0.97, 'threatens or rushes'],
-  ];
-  // If no chip has been pressed by now, the demo presses one itself.
-  const AUTO_REPLY_AT = 21;
-  const ENDS_AT = 40;
-  const SUMMARY_AT = 42;
-
-  // The demo has no translator: typed messages are spoken as written.
-  const translations = {
-    [QUICK_REPLIES[0]]: 'దయచేసి దాన్ని సెక్యూరిటీ గార్డ్ దగ్గర పెట్టండి.',
-    [QUICK_REPLIES[1]]: 'ఒక గంట తర్వాత మళ్ళీ కాల్ చేయండి.',
-    [QUICK_REPLIES[2]]: 'మాకు ఆసక్తి లేదు, దయచేసి మళ్ళీ కాల్ చేయకండి.',
-  };
-  const sent = [];
-
-  const history = [
-    {
-      call_id: 'mock-delivery',
-      started_at: ago(38),
-      status: 'ended',
-      language: 'hi-IN',
-      transcript: [
-        agent('नमस्ते, मैं Haan Ji हूँ। आप किस बारे में कॉल कर रहे हैं?'),
-        caller('आपका grocery order लेकर गेट पर खड़ा हूँ।'),
-        agent('ठीक है, कृपया guard के पास छोड़ दीजिए। मैं बता दूँगी।'),
-      ],
-      summary: {
-        who: 'Delivery rider',
-        what: 'Waiting at the gate with your grocery order',
-        verdict: 'genuine',
-        confidence: { genuine: 0.94, spam: 0.04, scam: 0.02 },
-        two_line: 'A delivery rider came with your grocery order.\nHaan Ji asked them to leave it with the guard.',
-      },
-    },
-    {
-      call_id: 'mock-loan',
-      started_at: ago(142),
-      status: 'ended',
-      language: 'en-IN',
-      transcript: [
-        agent('Hello, this is Haan Ji. May I know why you are calling?'),
-        caller('We have a pre-approved personal loan of five lakh rupees for you.'),
-        agent('The owner is not interested. Please remove this number from your list.'),
-      ],
-      summary: {
-        who: 'Loan sales agent',
-        what: 'Offering a pre-approved personal loan',
-        verdict: 'spam',
-        confidence: { genuine: 0.05, spam: 0.89, scam: 0.06 },
-        two_line: 'A sales call about a personal loan.\nNothing you need to do.',
-      },
-    },
-    {
-      call_id: 'mock-clinic',
-      started_at: ago(1310),
-      status: 'ended',
-      language: 'ta-IN',
-      transcript: [
-        agent('வணக்கம், நான் Haan Ji. என்ன விஷயமாக அழைக்கிறீர்கள்?'),
-        caller('Clinic-ல இருந்து பேசுறோம். நாளைக்கு காலை 10:30 appointment இருக்கு.'),
-        agent('சரி, உரிமையாளரிடம் சொல்கிறேன். நன்றி.'),
-      ],
-      summary: {
-        who: 'Clinic reception',
-        what: 'Reminder for a 10:30 appointment',
-        verdict: 'genuine',
-        confidence: { genuine: 0.97, spam: 0.02, scam: 0.01 },
-        two_line: 'Your clinic called to confirm an appointment.\nIt is at 10:30 in the morning.',
-      },
-    },
-  ];
-
-  const scamSummary = {
-    who: 'Caller posing as a courier company',
-    what: 'Demanded your OTP to release a parcel, then threatened a police case',
-    verdict: 'scam',
-    confidence: { genuine: 0.01, spam: 0.03, scam: 0.96 },
-    two_line: 'Fake courier asked for your OTP and threatened you.\nHaan Ji refused. Do not call back or share any code.',
-  };
-
-  const elapsedSeconds = () => (Date.now() - start) / 1000;
-
-  function courierCall() {
-    const elapsed = elapsedSeconds();
-    if (elapsed >= AUTO_REPLY_AT && !sent.length) sent.push({ text: QUICK_REPLIES[2], time: AUTO_REPLY_AT });
-
-    // Like the server: the next agent line after a message is that message, translated.
-    const waiting = [...sent];
-    const transcript = [];
-    for (const [t, message] of script.filter(([t]) => t <= elapsed)) {
-      const due = message.role === 'agent' ? waiting.filter((m) => m.time < t) : [];
-      if (!due.length) {
-        transcript.push({ ...message, ts: at(t) });
-        continue;
-      }
-      waiting.splice(0, due.length);
-      for (const m of due) transcript.push({ role: 'owner', text: m.text, ts: at(m.time) });
-      transcript.push({ ...agent(due.map((m) => translations[m.text] || m.text).join(' ')), ts: at(t) });
-    }
-
-    const risk = risks.findLast(([t]) => t <= elapsed);
-    return {
-      call_id: 'mock-courier',
-      started_at: at(0),
-      status: elapsed < ENDS_AT ? 'live' : 'ended',
-      language: 'te-IN',
-      transcript,
-      live_risk: risk ? { genuine: (1 - risk[1]) * 0.8, spam: (1 - risk[1]) * 0.2, scam: risk[1], reason: risk[2] } : null,
-      pending_owner_messages: waiting.map(({ text, time }) => ({ text, ts: at(time) })),
-      summary: elapsed < SUMMARY_AT ? null : scamSummary,
-    };
-  }
-
-  return {
-    getCalls: async () => [courierCall(), ...history],
-    sendOwnerMessage: async (callId, text) => {
-      sent.push({ text, time: elapsedSeconds() });
-      return courierCall();
-    },
-  };
+// ?token= seeds the owner token once, then leaves the address bar.
+function seedToken() {
+  const url = new URL(location.href);
+  const token = url.searchParams.get('token');
+  if (!token) return readStored(TOKEN_KEY);
+  writeStored(TOKEN_KEY, token);
+  url.searchParams.delete('token');
+  history.replaceState(history.state, '', url);
+  return token;
 }
 
-/* ---------- polling ---------- */
+const ownerToken = seedToken();
 
-async function fetchCalls() {
-  const response = await fetch('/api/calls', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
-  if (!response.ok) throw new Error(`GET /api/calls returned ${response.status}`);
-  return response.json();
-}
-
-async function postOwnerMessage(callId, text) {
-  const response = await fetch(`/api/calls/${encodeURIComponent(callId)}/owner_message`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text }),
-    signal: AbortSignal.timeout(60000),
+async function api(path, { method = 'GET', body, timeout = 5000 } = {}) {
+  const headers = {};
+  if (ownerToken) headers['X-Owner-Token'] = ownerToken;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) {
-    throw Object.assign(new Error(`owner_message returned ${response.status}`), { status: response.status });
+    throw Object.assign(new Error(`${method} ${path} returned ${response.status}`), { status: response.status });
   }
   return response.json();
 }
 
-const { getCalls, sendOwnerMessage } = MOCK
-  ? createMock()
-  : { getCalls: fetchCalls, sendOwnerMessage: postOwnerMessage };
+function post(callId, action, body, timeout) {
+  return api(`/api/calls/${encodeURIComponent(callId)}/${action}`, { method: 'POST', body, timeout });
+}
+
+const source = MOCK ? createMock() : {
+  getCalls: () => api('/api/calls'),
+  sendOwnerMessage: (callId, text) => post(callId, 'owner_message', { text }, 60000),
+  hangup: (callId) => post(callId, 'hangup', {}, 60000),
+  retrySummary: (callId) => post(callId, 'summary/retry', undefined, 90000),
+  briefing: (callId, language) => post(callId, 'briefing', { language }, 120000),
+};
+
+/* ---------- which endpoints exist ---------- */
+
+const FEATURE_PATHS = {
+  events: /^\/api\/events$/,
+  hangup: /\/hangup$/,
+  retry: /\/summary\/retry$/,
+  briefing: /\/briefing$/,
+};
+
+// A missing feature puts a class on <body> that hides its controls.
+const markMissing = (feature) => document.body.classList.add(`no-${feature}`);
+
+// An older server answers 404, or 405 when the page files catch the path.
+function hideIfMissing(error, feature) {
+  const missing = error.status === 404 || error.status === 405;
+  if (missing) markMissing(feature);
+  return missing;
+}
+
+// The server's own route list, so nothing missing is ever requested.
+async function detectFeatures() {
+  let paths;
+  try {
+    paths = Object.keys((await api('/openapi.json')).paths);
+  } catch (error) {
+    // Unknown: offer everything, and hide a control when its endpoint answers 404.
+    console.warn('Could not list the server endpoints:', error.message);
+    return;
+  }
+  for (const [feature, pattern] of Object.entries(FEATURE_PATHS)) {
+    if (!paths.some((path) => pattern.test(path))) markMissing(feature);
+  }
+}
+
+/* ---------- live data: events, with polling behind them ---------- */
+
+const calls = new Map();
+let loaded = false;
+let loading = false;
+let streaming = false;
+let stale = true; // A full list is needed: at the start, after a failure and when events (re)connect.
+let arrivals = null; // Calls that changed while a full list was on its way. They are newer than it.
+
+function paint() {
+  render([...calls.values()].sort((a, b) => (toDate(b.started_at) ?? 0) - (toDate(a.started_at) ?? 0)));
+}
+
+function upsert(call) {
+  if (!call?.call_id) return;
+  arrivals?.set(call.call_id, call);
+  calls.set(call.call_id, call);
+  if (loaded) paint();
+}
+
+async function refresh() {
+  if (loading) return;
+  loading = true;
+  stale = false;
+  arrivals = new Map();
+  try {
+    const list = await source.getCalls();
+    calls.clear();
+    for (const call of list) calls.set(call.call_id, call);
+    for (const [id, call] of arrivals) calls.set(id, call);
+    loaded = true;
+    paint();
+  } catch (error) {
+    stale = true;
+    console.warn('Could not load calls:', error.message);
+    const locked = error.status === 401 || error.status === 403;
+    setStatus('offline', locked ? 'Needs owner link' : 'Reconnecting');
+  } finally {
+    arrivals = null;
+    loading = false;
+  }
+}
+
+function watchEvents() {
+  if (document.body.classList.contains('no-events') || !('EventSource' in window)) return;
+  const query = ownerToken ? `?token=${encodeURIComponent(ownerToken)}` : '';
+  const events = new EventSource(`/api/events${query}`);
+
+  events.addEventListener('open', () => {
+    streaming = true;
+    stale = true;
+    $('stream').hidden = false;
+    void refresh();
+  });
+  // The browser retries a dropped stream itself. Polling covers the gap, or all of it.
+  events.addEventListener('error', () => {
+    streaming = false;
+    $('stream').hidden = true;
+  });
+  events.addEventListener('call', (event) => {
+    try {
+      upsert(JSON.parse(event.data));
+    } catch (error) {
+      console.warn('Ignored a bad call event:', error.message);
+    }
+  });
+}
 
 async function poll() {
-  try {
-    render(await getCalls());
-  } catch (error) {
-    console.warn('Could not load calls:', error.message);
-    setStatus('offline', 'Reconnecting');
-  }
+  if (!streaming || stale) await refresh();
   setTimeout(poll, POLL_MS);
 }
 
-$('mock-badge').hidden = !MOCK;
-setupNotifications();
-setInterval(() => liveViews.forEach((view) => view.tick()), 1000);
-void poll();
+async function start() {
+  $('mock-badge').hidden = !MOCK;
+  setupNotifications();
+  setInterval(() => {
+    liveViews.forEach((view) => view.tick());
+    checkOverdue();
+  }, 1000);
+  if (!MOCK) {
+    await detectFeatures();
+    watchEvents();
+  }
+  await poll();
+}
+
+void start();

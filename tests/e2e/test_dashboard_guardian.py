@@ -1,0 +1,647 @@
+"""The owner dashboard in a real browser. Run: E2E=1 pytest tests/e2e/test_dashboard_guardian.py
+
+The endpoints of RIS-12 (events, hangup, summary retry) and RIS-13 (briefing) are faked here, in front of
+the real app, so these tests say what the dashboard expects of them. No Sarvam call is made.
+"""
+import base64
+import copy
+import json
+import os
+import queue
+import threading
+import time
+
+import pytest
+
+if os.environ.get("E2E") != "1":
+    pytest.skip("browser test: set E2E=1 to run it", allow_module_level=True)
+
+playwright_api = pytest.importorskip("playwright.sync_api", reason="Playwright is not installed")
+
+import uvicorn  # noqa: E402
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
+from fastapi.responses import StreamingResponse  # noqa: E402
+
+from server import sarvam  # noqa: E402
+from server.app import create_app  # noqa: E402
+
+expect = playwright_api.expect
+
+EVERYTHING = ("events", "hangup", "retry", "briefing")
+SILENCE = base64.b64encode(b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00"
+                           b"\x40\x1f\x00\x00\x40\x1f\x00\x00\x01\x00\x08\x00data\x00\x00\x00\x00").decode()
+
+
+def make_call(call_id="c1", status="ended", scam=0.9, verdict="scam", **extra):
+    summary = None
+    if verdict:
+        summary = {
+            "who": "Caller posing as a bank", "what": "Asked for an OTP", "verdict": verdict,
+            "confidence": {"genuine": 0.02, "spam": 0.03, "scam": 0.95}, "two_line": "A fake bank call.",
+        }
+    call = {
+        "call_id": call_id, "started_at": "2026-12-26T09:30:00.000Z", "status": status, "language": "hi-IN",
+        "transcript": [
+            {"role": "agent", "text": "Haan ji, kaun bol raha hai?", "ts": "2026-12-26T09:30:00.000Z"},
+            {"role": "caller", "text": "Apna OTP batao.", "ts": "2026-12-26T09:30:05.000Z"},
+        ],
+        "live_risk": {"genuine": 1 - scam, "spam": 0.0, "scam": scam, "reason": "asked for OTP"},
+        "pending_owner_messages": [], "summary": summary,
+        "summary_status": "ready" if verdict else "pending", "ended_by": None,
+    }
+    call.update(extra)
+    return call
+
+
+class Backend:
+    """What the dashboard talks to: the calls it is served and every request it made."""
+
+    def __init__(self):
+        self.calls: list[dict] = []
+        self.requests: list[dict] = []
+        self.streams: list[queue.Queue] = []
+        self.gone: set[str] = set()  # features that are routed but answer 404
+        self.failing: dict[str, int] = {}  # feature -> status to answer with
+        self.closing = threading.Event()
+
+    def check(self, feature: str) -> None:
+        if feature in self.gone:
+            raise HTTPException(404, "Not Found")
+        if feature in self.failing:
+            raise HTTPException(self.failing[feature], "nope")
+
+    def find(self, call_id: str) -> dict:
+        return next(c for c in self.calls if c["call_id"] == call_id)
+
+    def put(self, call: dict) -> None:
+        others = [c for c in self.calls if c["call_id"] != call["call_id"]]
+        self.calls = [call, *others]
+
+    def push(self, call: dict) -> None:
+        """Change a call and tell every open event stream."""
+        self.put(call)
+        for stream in list(self.streams):
+            stream.put(copy.deepcopy(call))
+
+    def posts(self, suffix: str) -> list[dict]:
+        return [r for r in self.requests if r["method"] == "POST" and r["path"].endswith(suffix)]
+
+
+def build_app(backend: Backend, data_dir, features) -> FastAPI:
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def record(request: Request, call_next):
+        backend.requests.append({
+            "method": request.method, "path": request.url.path, "query": dict(request.query_params),
+            "token": request.headers.get("x-owner-token"),
+        })
+        return await call_next(request)
+
+    @app.get("/api/calls")
+    def calls():
+        backend.check("calls")
+        return backend.calls
+
+    @app.post("/api/calls/{call_id}/owner_message")
+    def owner_message(call_id: str, body: dict):
+        time.sleep(0.3)  # long enough to see the controls while a message is being sent
+        backend.check("owner_message")
+        call = backend.find(call_id)
+        call["pending_owner_messages"].append({"text": body["text"]})
+        return call
+
+    if "events" in features:
+        @app.get("/api/events")
+        def events():
+            backend.check("events")
+            stream = queue.Queue()
+            backend.streams.append(stream)
+
+            def lines():
+                yield ": hello\n\n"
+                while not backend.closing.is_set():
+                    try:
+                        call = stream.get(timeout=0.1)
+                    except queue.Empty:
+                        yield ": ping\n\n"
+                        continue
+                    yield f"event: call\ndata: {json.dumps(call)}\n\n"
+
+            return StreamingResponse(lines(), media_type="text/event-stream")
+
+    if "hangup" in features:
+        @app.post("/api/calls/{call_id}/hangup")
+        def hangup(call_id: str):
+            backend.check("hangup")
+            return backend.find(call_id)
+
+    if "retry" in features:
+        @app.post("/api/calls/{call_id}/summary/retry")
+        def retry(call_id: str):
+            backend.check("retry")
+            call = backend.find(call_id)
+            call.update(make_call(call_id))
+            return call
+
+    if "briefing" in features:
+        @app.post("/api/calls/{call_id}/briefing")
+        def briefing(call_id: str, body: dict):
+            backend.check("briefing")
+            return {"text": f"Briefing in {body['language']}", "audio_b64": SILENCE,
+                    "mime": "audio/wav", "language": body["language"]}
+
+    app.mount("/", create_app(data_dir=data_dir))  # the real dashboard files
+    return app
+
+
+@pytest.fixture
+def serve(tmp_path, monkeypatch):
+    """serve(features) starts the app with those endpoints and returns (backend, base URL)."""
+
+    def no_sarvam(*args, **kwargs):
+        raise AssertionError("the dashboard tests must not call Sarvam")
+
+    for name in ("stt", "chat", "tts", "translate"):
+        monkeypatch.setattr(sarvam, name, no_sarvam)
+    running = []
+
+    def start(features=EVERYTHING):
+        backend = Backend()
+        server = uvicorn.Server(uvicorn.Config(
+            build_app(backend, tmp_path / "calls", features), host="127.0.0.1", port=0,
+            log_level="warning", timeout_graceful_shutdown=1,
+        ))
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while not server.started:
+            assert thread.is_alive() and time.monotonic() < deadline, "the app server did not start"
+            time.sleep(0.05)
+        running.append((backend, server, thread))
+        return backend, f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
+
+    yield start
+    for backend, server, thread in running:
+        backend.closing.set()
+        server.should_exit = True
+        thread.join(10)
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with playwright_api.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch()
+        except playwright_api.Error:
+            browser = p.chromium.launch(channel="chrome")
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def page(browser):
+    context = browser.new_context(viewport={"width": 390, "height": 844})
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    yield page
+    context.close()
+    assert errors == []
+
+
+def open_dashboard(page, base_url, query=""):
+    page.goto(f"{base_url}/dashboard/{query}")
+    expect(page.locator("#status")).not_to_have_text("Connecting")
+
+
+def open_history(page):
+    item = page.locator("#history .history-item").first
+    item.locator(".row").click()
+    return item
+
+
+def height_of(locator) -> float:
+    return locator.bounding_box()["height"]
+
+
+# ---------- the demo story ----------
+
+def test_mock_mode_replays_the_story_and_reaches_the_evidence_card(page, serve):
+    backend, base_url = serve(features=())
+    page.clock.install()
+    page.goto(f"{base_url}/dashboard/?mock=1")
+    live = page.locator("#live .live-card")
+    alert = page.locator("#alert")
+
+    page.clock.run_for(12_000)
+    expect(live.locator(".bubble p")).to_have_text([
+        "Haan ji, kaun bol raha hai?",
+        "Hello andi, nenu BlueDart courier nunchi Ramesh. Mee parcel customs lo aagipoyindi.",
+        "Namaskaram andi. Parcel evari peru meeda undi? Tracking number cheppandi.",
+    ])
+    expect(live.locator(".risk")).to_contain_text("35%")
+    expect(live.locator(".risk-reason")).to_have_text("Unverified courier claim")
+    expect(alert).to_be_hidden()
+
+    page.clock.run_for(10_000)
+    expect(alert).to_be_visible()
+    expect(alert).to_contain_text("Asked for OTP")
+
+    page.clock.run_for(7_000)
+    expect(live.locator(".bubble.owner p")).to_have_text("Not interested, please don't call again")
+    expect(live.locator(".bubble.agent p").last).to_have_text("Maaku aasakti ledu, dayachesi malli call cheyakandi.")
+    expect(live.locator(".risk")).to_contain_text("95%")
+
+    page.clock.run_for(15_000)
+    card = page.locator("#fresh .summary-card")
+    expect(card.locator(".card-top .verdict")).to_have_text("Scam")
+    expect(card.locator(".facts")).to_contain_text("Claims to be BlueDart courier 'Ramesh'")
+    expect(card.locator(".facts")).to_contain_text("Asked for an OTP to release a parcel")
+    expect(card.locator(".bubble p").nth(-2)).to_have_text("Sir, lekapothe parcel police ki velthundi!")
+    expect(alert).to_be_hidden()
+
+    evidence = card.locator(".evidence")
+    report = evidence.locator(".evidence-text")
+    for part in ("Claims to be BlueDart courier 'Ramesh'", "Asked for an OTP to release a parcel",
+                 "Verdict: Scam", "mee phone ki OTP vachindi", "2026"):
+        expect(report).to_contain_text(part)
+    expect(evidence.get_by_role("link", name="Call 1930 cyber helpline")).to_have_attribute("href", "tel:1930")
+    expect(evidence.get_by_role("link", name="Report on Sanchar Saathi (Chakshu)")).to_have_attribute(
+        "href", "https://sancharsaathi.gov.in/")
+
+    card.get_by_label("తెలుగు").check()
+    card.locator(".listen").click()
+    expect(card.locator(".briefing-text")).to_contain_text("OTP")
+    expect(card.locator(".briefing-text")).to_have_attribute("lang", "te")
+    assert card.locator("audio").get_attribute("src").startswith("data:audio/wav;base64,")
+    page.wait_for_function("document.querySelector('#fresh audio').duration > 0.5")  # a playable wav
+    assert backend.requests and not [r for r in backend.requests if r["path"].startswith("/api/")]
+
+
+def test_mock_hang_up_ends_the_call_at_once(page, serve):
+    _, base_url = serve(features=())
+    page.clock.install()
+    page.goto(f"{base_url}/dashboard/?mock=1")
+    page.clock.run_for(22_000)
+
+    page.locator("#hangup").click()
+    page.clock.run_for(5_000)
+
+    card = page.locator("#fresh .summary-card")
+    expect(card.locator(".ended-by")).to_contain_text("warned the caller")
+    expect(page.locator("#alert")).to_be_hidden()
+
+
+# ---------- live updates ----------
+
+def test_events_show_a_live_indicator_and_replace_polling(page, serve):
+    backend, base_url = serve()
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+    page.wait_for_timeout(2_000)  # lets the catch-up fetch finish
+    fetched = len([r for r in backend.requests if r["path"] == "/api/calls"])
+
+    backend.push(make_call(status="live", verdict=None))
+
+    expect(page.locator("#live .live-card")).to_be_visible(timeout=1_000)
+    page.wait_for_timeout(3_500)
+    assert len([r for r in backend.requests if r["path"] == "/api/calls"]) == fetched
+
+
+@pytest.mark.parametrize("broken", ["missing", "answers 404"])
+def test_polling_takes_over_when_events_do_not_work(page, serve, broken):
+    backend, base_url = serve(features=() if broken == "missing" else EVERYTHING)
+    backend.gone.add("events")
+    open_dashboard(page, base_url)
+
+    backend.put(make_call(status="live", verdict=None))
+
+    expect(page.locator("#live .live-card")).to_be_visible(timeout=4_000)
+    expect(page.locator("#stream")).to_be_hidden()
+
+
+def test_a_dropped_stream_falls_back_to_polling(page, serve):
+    backend, base_url = serve()
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+
+    backend.failing["events"] = 503
+    backend.closing.set()  # the stream ends and cannot be reopened
+
+    expect(page.locator("#stream")).to_be_hidden(timeout=8_000)
+    backend.put(make_call(status="live", verdict=None))
+    expect(page.locator("#live .live-card")).to_be_visible(timeout=8_000)
+
+
+# ---------- owner token ----------
+
+def test_the_token_is_kept_and_sent_with_every_request(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call())
+    open_dashboard(page, base_url, "?token=s3cret")
+    expect(page.locator("#stream")).to_be_visible()
+    expect(page).to_have_url(f"{base_url}/dashboard/")
+
+    item = open_history(page)
+    item.locator(".listen").click()
+    expect(item.locator(".briefing-text")).to_be_visible()
+    open_dashboard(page, base_url)  # a later visit without ?token=
+
+    api = [r for r in backend.requests if r["path"].startswith("/api/")]
+    events = [r for r in api if r["path"] == "/api/events"]
+    assert events and all(r["query"] == {"token": "s3cret"} for r in events)
+    assert all(r["token"] == "s3cret" for r in api if r["path"] != "/api/events")
+    assert backend.posts("/briefing")
+
+
+def test_a_refused_token_says_what_is_needed(page, serve):
+    backend, base_url = serve()
+    backend.failing["calls"] = 401
+    open_dashboard(page, base_url)
+
+    expect(page.locator("#status")).to_have_text("Needs owner link")
+
+
+# ---------- scam banner and hang up ----------
+
+def test_the_banner_clears_when_the_call_ends(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+    alert = page.locator("#alert")
+    expect(alert).to_be_visible()
+
+    backend.push(make_call(status="ended"))
+
+    expect(alert).to_be_hidden()
+
+
+def test_a_finished_scam_does_not_take_the_hang_up_button_from_a_live_one(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call("live", status="live", verdict=None))
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+
+    backend.push(make_call("other", status="ended"))
+
+    expect(page.locator("#fresh .summary-card")).to_be_visible()
+    expect(page.locator("#alert-title")).to_have_text("Likely scam call in progress")
+    expect(page.locator("#hangup")).to_be_visible()
+
+
+def test_warn_and_hang_up_calls_the_endpoint_and_says_what_happens(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+    alert = page.locator("#alert")
+    expect(alert).to_contain_text("Haan Ji will warn the caller and end the call")
+
+    page.locator("#hangup").click()
+
+    expect(page.locator("#hangup")).to_have_attribute("aria-disabled", "true")
+    expect(page.locator("#hangup")).to_be_focused()
+    expect(alert).to_be_visible()
+    page.locator("#hangup").click(force=True)
+    page.wait_for_timeout(300)
+    assert len(backend.posts("/hangup")) == 1
+
+
+def test_a_failed_hang_up_can_be_tried_again(page, serve):
+    backend, base_url = serve()
+    backend.failing["hangup"] = 500
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+
+    page.locator("#hangup").click()
+
+    expect(page.locator("#alert")).to_contain_text("Could not hang up")
+    expect(page.locator("#hangup")).not_to_have_attribute("aria-disabled", "true")
+
+
+def test_the_scam_warning_is_not_cut_off_on_a_phone(page, serve):
+    backend, base_url = serve()
+    call = make_call(status="live", verdict=None)
+    call["live_risk"]["reason"] = "asks for a one time password, threatens a police case and rushes you " * 2
+    backend.put(call)
+    open_dashboard(page, base_url)
+
+    body = page.locator("#alert-body")
+    expect(body).to_contain_text("Do not share any codes or money.")
+    assert body.evaluate("node => node.scrollHeight <= node.clientHeight + 1")
+    for button in ("#hangup", "#alert-view", "#alert-close"):
+        assert height_of(page.locator(button)) >= 48
+
+
+# ---------- summary states ----------
+
+@pytest.mark.parametrize("state, text", [
+    ("pending", "writing the summary"),
+    ("empty", "did not say anything"),
+    ("failed", "could not be written"),
+])
+def test_each_summary_state_is_shown(page, serve, state, text):
+    backend, base_url = serve()
+    backend.put(make_call(verdict=None, scam=0.1, summary_status=state))
+    open_dashboard(page, base_url)
+
+    item = open_history(page)
+
+    expect(item.locator(".summary")).to_contain_text(text)
+    expect(item.locator(".summary .retry")).to_have_count(1 if state == "failed" else 0)
+    expect(item.locator(".row .verdict")).to_have_text("Checking" if state == "pending" else "No verdict")
+
+
+def test_retrying_a_failed_summary_shows_the_new_one(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(verdict=None, summary_status="failed"))
+    open_dashboard(page, base_url)
+    item = open_history(page)
+
+    item.locator(".retry").click()
+
+    expect(item.locator(".two-line")).to_have_text("A fake bank call.")
+    assert len(backend.posts("/summary/retry")) == 1
+
+
+def test_a_summary_never_says_writing_forever(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(verdict=None))
+    page.clock.install()
+    open_dashboard(page, base_url)
+    item = open_history(page)
+    expect(item.locator(".summary")).to_contain_text("writing the summary")
+
+    page.clock.run_for(60_000)
+
+    expect(item.locator(".summary")).to_contain_text("taking longer than usual")
+    expect(item.locator(".summary .retry")).to_be_visible()
+
+
+def test_an_owner_reply_the_server_gave_up_on_is_not_shown_as_delivered(page, serve):
+    backend, base_url = serve()
+    call = make_call()
+    call["transcript"].append({"role": "owner", "text": "Call tomorrow", "ts": "", "failed": True})
+    backend.put(call)
+    open_dashboard(page, base_url)
+
+    item = open_history(page)
+
+    expect(item.locator(".bubble.owner .speaker")).to_have_text("You · not delivered")
+
+
+# ---------- briefing, evidence, block ----------
+
+def test_briefing_speaks_the_chosen_language(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call())
+    open_dashboard(page, base_url)
+    item = open_history(page)
+    listen = item.locator(".listen")
+    expect(listen).to_contain_text("Suniye / వినండి")
+    expect(listen).to_contain_text("Listen for Amma / Papa")
+    assert height_of(listen) >= 48
+
+    item.get_by_label("தமிழ்").check()
+    listen.click()
+
+    expect(item.locator(".briefing-text")).to_have_text("Briefing in ta-IN")
+    expect(item.locator("audio")).to_be_visible()
+
+
+def test_a_briefing_that_is_not_ready_says_so(page, serve):
+    backend, base_url = serve()
+    backend.failing["briefing"] = 409
+    backend.put(make_call())
+    open_dashboard(page, base_url)
+    item = open_history(page)
+
+    item.locator(".listen").click()
+
+    expect(item.locator(".briefing-status")).to_contain_text("not ready yet")
+    expect(item.locator(".listen")).to_be_visible()
+
+
+def test_copy_puts_the_report_on_the_clipboard(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call())
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    open_dashboard(page, base_url)
+    item = open_history(page)
+
+    item.get_by_role("button", name="Copy").click()
+
+    expect(item.locator(".evidence-status")).to_contain_text("Copied")
+    copied = page.evaluate("navigator.clipboard.readText()")
+    assert copied.replace("\r\n", "\n") == item.locator(".evidence-text").text_content()
+    assert "Apna OTP batao." in copied
+
+
+def test_a_genuine_call_has_no_evidence_card(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(verdict="genuine", scam=0.1))
+    open_dashboard(page, base_url)
+
+    item = open_history(page)
+
+    expect(item.locator(".listen")).to_be_visible()
+    expect(item.locator(".evidence")).to_be_hidden()
+
+
+def test_block_survives_a_reload(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call())
+    open_dashboard(page, base_url)
+    open_history(page).get_by_role("button", name="Block").click()
+
+    page.reload()
+
+    expect(open_history(page).locator(".btn-block")).to_have_attribute("aria-pressed", "true")
+
+
+# ---------- endpoints that are not there yet ----------
+
+def test_controls_are_hidden_when_the_server_lacks_the_endpoints(page, serve):
+    backend, base_url = serve(features=())
+    backend.put(make_call("live", status="live", verdict=None))
+    backend.put(make_call("old", verdict=None, summary_status="failed"))
+    console = []
+    page.on("console", lambda message: message.type == "error" and console.append(message.text))
+    open_dashboard(page, base_url)
+    item = open_history(page)
+
+    expect(page.locator("#alert")).to_be_visible()
+    expect(page.locator("#hangup")).to_be_hidden()
+    expect(page.locator("#hangup-note")).to_be_hidden()
+    expect(item.locator(".retry")).to_be_hidden()
+    expect(item.locator(".briefing")).to_be_hidden()
+    assert console == []
+
+
+@pytest.mark.parametrize("feature", ["hangup", "retry", "briefing"])
+def test_a_control_hides_when_its_endpoint_answers_404(page, serve, feature):
+    backend, base_url = serve()
+    backend.gone.add(feature)
+    if feature == "hangup":
+        backend.put(make_call(status="live", verdict=None))
+    else:
+        backend.put(make_call(verdict=None, summary_status="failed"))
+    open_dashboard(page, base_url)
+    if feature == "hangup":
+        control = page.locator("#hangup")
+    else:
+        control = open_history(page).locator(".retry" if feature == "retry" else ".listen")
+
+    control.click()
+
+    if feature == "retry":  # the button also goes while the summary is pending, so wait for the answer
+        expect(page.locator("#history .summary")).to_contain_text("could not be written")
+    expect(control).to_be_hidden()
+
+
+# ---------- takeover (RIS-11 review findings) ----------
+
+def test_sending_a_reply_keeps_keyboard_focus(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None, scam=0.1))
+    open_dashboard(page, base_url)
+    chip = page.locator(".quick-reply").first
+
+    chip.focus()
+    page.keyboard.press("Enter")
+
+    expect(chip).to_have_attribute("aria-disabled", "true")
+    expect(chip).to_be_focused()
+    expect(page.locator(".waiting")).to_contain_text("Leave it with the security guard")
+    expect(chip).to_be_focused()
+
+
+def test_a_send_error_stays_on_screen(page, serve):
+    backend, base_url = serve()
+    backend.failing["owner_message"] = 429
+    backend.put(make_call(status="live", verdict=None, scam=0.1))
+    page.clock.install()
+    open_dashboard(page, base_url)
+
+    page.locator(".quick-reply").first.click()
+    error = page.locator(".send-error")
+    expect(error).to_contain_text("Wait until your earlier messages are spoken")
+    page.clock.run_for(20_000)
+
+    expect(error).to_be_visible()
+
+
+def test_the_meter_is_still_with_reduced_motion_and_targets_are_large(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    backend.put(make_call("old"))
+    page.emulate_media(reduced_motion="reduce")
+    open_dashboard(page, base_url)
+
+    assert page.locator(".meter-fill").evaluate("node => getComputedStyle(node).transitionDuration") == "0s"
+    item = open_history(page)
+    for selector in (".quick-reply", ".btn-send", ".say input"):
+        assert height_of(page.locator(selector).first) >= 48
+    for selector in (".btn", ".btn-block", ".listen", ".lang", ".evidence a", ".evidence button"):
+        assert height_of(item.locator(selector).first) >= 48
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
