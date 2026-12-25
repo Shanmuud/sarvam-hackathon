@@ -412,3 +412,43 @@ def test_owner_message_errors(client, fake):
     assert [send(client, call_id, "hi").status_code for _ in range(4)] == [200, 200, 200, 429]
     client.post(f"/api/calls/{call_id}/end")
     assert send(client, call_id, "hi").status_code == 409
+
+
+def system_prompt(fake):
+    """The prompt behind the agent's latest reply."""
+    prompts = [body["messages"][0]["content"] for body in fake.bodies("/v1/chat/completions")]
+    return [prompt for prompt in prompts if prompt.startswith("You are Haan Ji")][-1]
+
+
+def scam_score(scam):
+    return {"genuine": round(1 - scam, 2), "spam": 0.0, "scam": scam}
+
+
+@pytest.mark.parametrize("scores, verifies", [
+    ([0.5], True),           # high from the first turn
+    ([0.04, 0.3], True),     # a jump that is still under the threshold
+    ([0.2, 0.3], False),     # creeping up, still low
+])
+def test_verification_starts_on_a_high_or_jumping_score(client, fake, scores, verifies):
+    call_id = start(client)["call_id"]
+    for scam in scores:
+        fake.risk = scam_score(scam)
+        say(client, call_id)
+    assert ("verification question" in system_prompt(fake)) is verifies
+
+
+def test_last_turn_closes_even_on_a_risky_call(client, fake):
+    fake.risk = scam_score(0.9)
+    call_id = start(client)["call_id"]
+    for _ in range(4):
+        say(client, call_id)
+    assert "This is the last turn" in system_prompt(fake)
+    assert "verification question" not in system_prompt(fake)
+
+
+def test_missing_prism_flag_leaves_the_reason_empty(client, fake):
+    fake.prism_body = {"answers": {"verdict": {"choice": "scam", "probabilities": scam_score(0.9)}}}
+    call_id = start(client)["call_id"]
+    say(client, call_id)
+    assert get_call(client, call_id)["live_risk"]["reason"] == ""
+    assert "possible scam" in system_prompt(fake)
