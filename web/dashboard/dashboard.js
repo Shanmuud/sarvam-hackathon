@@ -501,7 +501,7 @@ async function warnAndHangUp(id) {
         ? 'The call has already ended.' : 'Could not hang up. Please try again.');
       // A dismissed banner comes back, so nobody thinks the call was ended. Not once it has.
       const goingOn = error.status !== 409 && calls.get(id)?.status === 'live';
-      if (goingOn && alertLive && alertCallId === id) $('alert').hidden = false;
+      if (goingOn && alertLive && alertCallId === id && $('alert').hidden) openAlert();
     }
     paintHangups();
   }
@@ -761,6 +761,12 @@ function checkForScams(calls) {
 
 let alertLive = false;
 
+// The box keeps its scroll position while hidden, so each opening starts at the title again.
+function openAlert() {
+  $('alert').hidden = false;
+  document.querySelector('.alert-inner').scrollTop = 0;
+}
+
 function raiseAlert(call) {
   // A finished call never replaces a live warning, which holds the hang up button.
   if (call.status !== 'live' && alertLive && !$('alert').hidden) return;
@@ -777,7 +783,7 @@ function raiseAlert(call) {
   $('hangup').dataset.hangup = call.call_id;
   $('hangup-error').dataset.hangupError = call.call_id;
   paintHangups();
-  $('alert').hidden = false;
+  openAlert();
 
   if ('Notification' in window && Notification.permission === 'granted') {
     try {

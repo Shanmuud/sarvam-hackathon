@@ -1004,3 +1004,30 @@ def test_the_safety_line_stops_sticking_when_it_would_cover_the_page(page, serve
 
     expect(footer).to_have_css("position", "static")
     expect(footer).to_contain_text(SAFETY_LINE)
+
+
+@pytest.mark.parametrize("comes_back", ["for a second call", "after a failed hang up from the card"])
+def test_an_alert_that_comes_back_opens_at_its_title(page, serve, comes_back):
+    backend, base_url = serve()
+    backend.failing["hangup"] = 500
+    backend.put(make_call(status="live", verdict=None))
+    page.set_viewport_size({"width": 320, "height": 568})
+    open_dashboard(page, base_url)
+    expect(page.locator("#alert")).to_be_visible()
+    page.add_style_tag(content="html { font-size: 200% }")
+    page.wait_for_timeout(500)
+    page.locator(".alert-inner").evaluate("node => node.scrollTop = node.scrollHeight")
+
+    if comes_back == "for a second call":
+        backend.push(make_call(verdict="scam"))
+        expect(page.locator("#alert")).to_be_hidden()
+        backend.push(make_call(call_id="second", status="live", verdict=None))
+    else:
+        page.locator("#alert-close").evaluate("node => node.click()")  # no scrolling to reach it
+        expect(page.locator("#alert")).to_be_hidden()
+        page.locator(".live-hangup button").click()
+    expect(page.locator("#alert")).to_be_visible()
+    page.wait_for_timeout(500)
+
+    for selector in ("#alert-title", "#alert-close", "#hangup"):
+        assert fully_shown(page, selector), f"{selector} is out of view"
