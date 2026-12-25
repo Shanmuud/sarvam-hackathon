@@ -1248,3 +1248,93 @@ def test_the_locked_message_controls_stay_readable(page, serve):
         expect(control).to_have_css("cursor", "not-allowed")
         expect(control).to_have_css("border-style", "dashed")  # a cue that is not only colour
         assert contrast(control) >= 4.5, selector
+
+
+def test_a_covered_call_that_dipped_alerts_again_when_it_climbs(page, serve):
+    backend = two_live_scams(page, serve)
+    backend.push(make_call("second", status="live", verdict=None))
+    expect(page.locator("#hangup")).to_have_attribute("data-hangup", "second")
+    backend.push(make_call("first", status="live", verdict=None, scam=0.65))
+    backend.push(make_call("second"))
+    expect(page.locator("#alert")).to_be_hidden()
+
+    backend.push(make_call("first", status="live", verdict=None, scam=0.99))
+
+    expect(page.locator("#hangup")).to_have_attribute("data-hangup", "first")
+    expect(page.locator("#alert")).to_be_visible()
+
+
+def test_a_dismissed_call_that_dips_and_climbs_stays_dismissed(page, serve):
+    backend = two_live_scams(page, serve)
+    page.locator("#alert-close").click()
+    backend.push(make_call("second", status="live", verdict=None))
+    backend.push(make_call("first", status="live", verdict=None, scam=0.65))
+    backend.push(make_call("second"))
+    expect(page.locator("#alert")).to_be_hidden()
+
+    backend.push(make_call("first", status="live", verdict=None, scam=0.99))
+
+    expect(page.locator("#live .live-card")).to_contain_text("99%")
+    expect(page.locator("#alert")).to_be_hidden()
+
+
+def finished(call_id: str, line: str) -> dict:
+    call = make_call(call_id)
+    call["summary"]["two_line"] = line
+    return call
+
+
+def test_view_goes_to_the_viewed_call_then_shows_the_warning_it_covered(page, serve):
+    backend, base_url = serve()
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+    backend.push(finished("one", "First fake call."))
+    expect(page.locator("#alert-body")).to_have_text("First fake call.")
+    backend.push(finished("two", "Second fake call."))
+    expect(page.locator("#alert-body")).to_have_text("Second fake call.")
+    page.evaluate("Element.prototype.scrollIntoView = function () { window.scrolledTo = this.textContent; }")
+
+    page.locator("#alert-view").click()
+
+    assert "Second fake call." in page.evaluate("window.scrolledTo")
+    expect(page.locator("#alert-body")).to_have_text("First fake call.")
+
+
+def test_a_forgotten_call_does_not_reopen_a_dismissed_alert(page, serve):
+    backend, base_url = serve()
+    backend.forgotten.add("hangup")
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+    page.locator("#alert-close").click()
+
+    page.locator(".live-hangup button").click()
+
+    expect(page.locator(".hangup-failure")).to_have_text("The server no longer has this call.")
+    expect(page.locator("#alert")).to_be_hidden()
+
+
+def test_a_visible_alert_does_not_jump_when_a_hang_up_fails(page, serve):
+    backend, base_url = serve()
+    backend.failing["hangup"] = 500
+    backend.put(make_call(status="live", verdict=None))
+    page.set_viewport_size({"width": 320, "height": 568})
+    open_dashboard(page, base_url)
+    page.add_style_tag(content="html { font-size: 200% }")
+    box = page.locator(".alert-inner")
+    box.evaluate("node => node.scrollTop = 80")
+
+    page.locator(".live-hangup button").evaluate("node => node.click()")
+
+    expect(page.locator("#hangup-error")).to_be_visible()
+    assert box.evaluate("node => node.scrollTop") == 80
+
+
+def test_a_message_still_on_its_way_at_hang_up_is_not_promised(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+
+    page.locator("#live .quick-reply").first.click()  # the server takes 0.3 s to answer
+    page.locator("#hangup").click()
+
+    expect(page.locator("#toast")).to_have_text("The call is ending, so Haan Ji may not say it")

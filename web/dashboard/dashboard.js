@@ -440,7 +440,8 @@ function createTakeover(callId, onSent) {
     try {
       // The server answers after any turn in progress, so this can take a few seconds.
       const call = await source.sendOwnerMessage(callId, text);
-      toast('Haan Ji will say it in the caller’s language');
+      toast(hangupRequested.has(callId)
+        ? 'The call is ending, so Haan Ji may not say it' : 'Haan Ji will say it in the caller’s language');
       onSent(call);
       return true;
     } catch (error) {
@@ -830,6 +831,10 @@ function updateAlert(list) {
 
 // When a warning closes: a live scam it covered comes first, then one that finished meanwhile.
 function nextAlert() {
+  // A live call covered while its score has dipped may climb again, so it can alert again.
+  for (const call of calls.values()) {
+    if (call.status === 'live' && !isScam(call) && !dismissed.has(call.call_id)) knownScams.delete(call.call_id);
+  }
   const covered = [...calls.values()].find(
     (call) => call.status === 'live' && isScam(call) && !dismissed.has(call.call_id),
   );
