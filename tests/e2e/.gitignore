@@ -1,0 +1,2 @@
+# The repo ignores *.wav; this fixture is meant to be committed.
+!fixtures/caller.wav
