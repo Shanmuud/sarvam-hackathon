@@ -543,4 +543,4 @@ async function poll() {
 $('mock-badge').hidden = !MOCK;
 setupNotifications();
 setInterval(() => liveViews.forEach((view) => view.tick()), 1000);
-poll();
+void poll();
