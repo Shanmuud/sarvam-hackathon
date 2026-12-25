@@ -76,7 +76,7 @@ In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `p
 
 | Method and path | Request | Response |
 |---|---|---|
-| `POST /api/calls` | none | `{call_id, reply_text, reply_audio_b64, language}` (greeting: "Haan ji, yeh Haan Ji AI assistant hai. Aap kaun?") |
+| `POST /api/calls` | none | `{call_id, reply_text, reply_audio_b64, language}` (greeting: "Haan ji, main Kavalis AI assistant bol rahi hoon. Kaun bol raha hai?") |
 | `POST /api/calls/{id}/turn` | multipart field `audio` (webm/opus or wav, up to 30 s) | `{caller_text, language, reply_text, reply_audio_b64, done}` |
 | `POST /api/calls/{id}/owner_message` | JSON `{text}`, up to 500 characters | `call` |
 | `POST /api/calls/{id}/end` | none | `call` |

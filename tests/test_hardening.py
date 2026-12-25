@@ -77,8 +77,19 @@ def test_the_backup_judge_is_told_the_same(client, fake):
 
 def test_the_greeting_says_it_is_an_ai(client, fake):
     greeting = start(client)["reply_text"]
-    assert "AI assistant" in greeting
+    assert greeting == "Haan ji, main Kavalis AI assistant bol rahi hoon. Kaun bol raha hai?"
     assert fake.bodies("/text-to-speech")[0]["text"] == greeting
+
+
+@pytest.mark.parametrize("language, rule", [
+    ("en-IN", "Reply in English only"),  # left to itself the model answers in Hinglish
+    ("te-IN", "Reply in Telugu"),
+])
+def test_the_model_is_told_which_language_to_answer_in(client, fake, language, rule):
+    fake.language = language
+    call_id = start(client)["call_id"]
+    say(client, call_id)
+    assert rule in system_prompt(fake)
 
 
 # --- Delivery OTPs are uncertain, the rest are scams -------------------------
