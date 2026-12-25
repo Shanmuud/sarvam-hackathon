@@ -415,6 +415,7 @@ function createTakeover(callId, onSent) {
   function paint() {
     const ending = hangupRequested.has(callId);
     closing.hidden = !ending;
+    box.classList.toggle('ending', ending);
     input.readOnly = ending;
     buttons.forEach((button) => button.setAttribute('aria-disabled', String(sending || ending)));
     for (const { chip, text } of replies) {
@@ -793,6 +794,8 @@ function raiseAlert(call) {
     heldBack.push(call);
     return;
   }
+  // A finished warning still on screen is about to be covered, not lost.
+  if (!alertLive && !$('alert').hidden) heldBack.push(calls.get(alertCallId));
   alertCallId = call.call_id;
   alertLive = call.status === 'live';
   const reason = capitalise((call.live_risk?.reason || 'suspicious caller').trim().replace(/[.!]+$/, ''));

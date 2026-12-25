@@ -323,7 +323,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .btn-send { min-width: 72px; min-height: var(--touch); border: 0; border-radius: 12px; background: var(--brand-dark); color: var(--card); font-weight: 700; }
 [aria-disabled="true"] { opacity: .55; cursor: progress; }
 .closing { margin-top: var(--space-2); font-size: var(--text-s); font-weight: 700; }
-.takeover input[readonly] { opacity: .55; }
+/* Locked for the rest of the call, not just busy: still readable, with a dashed edge. */
+.takeover.ending :is(button, input) { border: 1px dashed var(--muted); background: var(--card); color: var(--muted); opacity: 1; cursor: not-allowed; }
 .send-error { margin-top: var(--space-2); color: var(--scam); font-size: var(--text-s); font-weight: 700; }
 .send-error::before { content: "⚠ "; }
 .waiting p { margin-top: 8px; color: var(--muted); font-size: var(--text-s); overflow-wrap: anywhere; }

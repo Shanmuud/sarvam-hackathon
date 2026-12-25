@@ -9,6 +9,7 @@ import datetime
 import json
 import os
 import queue
+import re
 import threading
 import time
 
@@ -1204,3 +1205,46 @@ def test_a_scam_alert_also_sends_a_notification_when_allowed(page, serve):
 
     expect(page.locator("#alert")).to_be_visible()
     assert page.evaluate("window.sent") == [["Haan Ji: likely scam call in progress", "c1"]]
+
+
+def test_a_finished_warning_covered_by_a_live_one_returns_after_it(page, serve):
+    backend, base_url = serve()
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+    backend.push(make_call("done"))
+    expect(page.locator("#alert-title")).to_have_text("Scam call detected")
+
+    backend.push(make_call("now", status="live", verdict=None))
+    expect(page.locator("#alert-title")).to_have_text("Likely scam call in progress")
+    backend.push(make_call("now", scam=0.1, verdict="genuine"))
+
+    expect(page.locator("#alert-title")).to_have_text("Scam call detected")
+    expect(page.locator("#alert")).to_be_visible()
+
+
+def contrast(locator) -> float:
+    """WCAG contrast ratio between an element's text and its own background."""
+    def luminance(rgb: str) -> float:
+        channels = [int(v) / 255 for v in re.findall(r"\d+", rgb)[:3]]
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    text, back = locator.evaluate("node => [getComputedStyle(node).color, getComputedStyle(node).backgroundColor]")
+    light, dark = sorted((luminance(text), luminance(back)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+def test_the_locked_message_controls_stay_readable(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+
+    page.locator("#hangup").click()
+
+    for selector in ("#live .quick-reply", "#live .btn-send"):
+        control = page.locator(selector).first
+        expect(control).to_have_attribute("aria-disabled", "true")
+        expect(control).to_have_css("opacity", "1")
+        expect(control).to_have_css("cursor", "not-allowed")
+        expect(control).to_have_css("border-style", "dashed")  # a cue that is not only colour
+        assert contrast(control) >= 4.5, selector
