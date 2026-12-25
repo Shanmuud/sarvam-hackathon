@@ -59,6 +59,29 @@ In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `p
 | Sarvam Prism (Decisions API) | `POST /v2/systemone` | Live scam risk and its reason on every turn; final genuine / spam / scam verdict with probabilities |
 | Sarvam Translate (Mayura v1) | `POST /translate` | Puts the owner's message into the caller's language |
 | Bulbul v3 (text-to-speech) | `POST /text-to-speech` | Speaks the agent's replies, cached by text and language |
+| Bulbul v4 Flash (text-to-speech) | `POST /text-to-speech` | Tone-aware voice and the "before" side of the voice comparison |
+| Sarvam's latest TTS model | `POST /text-to-speech` | Speaks the parent briefing, and the "after" side of the comparison |
+
+## Voice
+
+`server/voice.py` picks a tone from a call's live risk and speaks a line with it:
+
+| Tone | When | Sound |
+|---|---|---|
+| `firm` | scam ≥ 0.7, or an OTP, money, ID or threat warning | slower, lower, louder |
+| `brisk` | a sales call | faster |
+| `cautious` | scam 0.35 to 0.7 | a little slower |
+| `warm` | everything else | relaxed |
+
+The tone is not yet applied to live call turns.
+
+**Listen for Amma/Papa.** `POST /api/calls/{id}/briefing` sums a finished call up in two sentences, translates them into Hindi, Telugu or Tamil with Sarvam Translate, and speaks them with Sarvam's latest TTS model: cheerful for a genuine call, a sigh and then reassurance for a scam. It is generated once per call and language.
+
+**Compare voices.** `GET /api/demo/tts-compare?sample=hinglish|hindi|telugu` speaks a fixed line with both models and reports each one's latency. It takes no other text, and results are cached on disk.
+
+The model is chosen by `SARVAM_EXPRESSIVE_TTS_MODEL` (environment or `.env`). Without it, Bulbul v4 Flash is used and expression tags are stripped. `script/test_fast` runs `script/leak_guard.py`, which fails if a private value from `.env` is tracked or staged.
+
+`python scripts/bench_tts.py` times both voices on 12 hard telephony lines and writes `BETA_FEEDBACK.md` (gitignored). It spends credits, so it only runs by hand. Request IDs and API warnings are logged to `data/tts_beta_log.jsonl`.
 
 ## API contract
 
@@ -70,6 +93,8 @@ In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `p
 | `POST /api/calls/{id}/end` | none | `call` |
 | `GET /api/calls` | none | `[call]`, newest first |
 | `GET /api/calls/{id}` | none | `call` |
+| `POST /api/calls/{id}/briefing` | JSON `{language: "hi-IN" \| "te-IN" \| "ta-IN"}` | `{text, audio_b64, mime, language}` |
+| `GET /api/demo/tts-compare?sample=` | `hinglish`, `hindi` or `telugu` | `{sample_text, a, b}`, with `a` and `b` = `{label, audio_b64, mime, ms}` |
 
 ```
 call = {
@@ -78,7 +103,8 @@ call = {
   live_risk: null | {genuine, spam, scam, reason},
   pending_owner_messages: [{text, ts}],
   summary: null | {who, what, verdict: "genuine" | "spam" | "scam",
-                   confidence: {genuine, spam, scam}, two_line}
+                   confidence: {genuine, spam, scam}, two_line},
+  briefings?: {<language>: {text, audio, mime}}   // once a briefing has been made
 }
 ```
 
@@ -87,4 +113,4 @@ call = {
 - `reply_audio_b64` is a base64 wav. `language` is a BCP-47 code such as `hi-IN`. `started_at` and `ts` are ISO 8601 UTC.
 - `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then returns the call with its summary, waiting until it is ready.
 - `summary` is `null` while the call is live, briefly after `done` while it is being written, if the caller never said anything, or if Sarvam failed. In the last case, call `/end` again to retry.
-- Errors: `404` unknown call, `409` turn or owner message on an ended call, `400`/`413` empty or oversized audio, `400`/`422` empty or too long owner message, `429` three owner messages already waiting, `502` a Sarvam call failed (the turn was not saved, so it can be retried).
+- Errors: `404` unknown call, `409` turn or owner message on an ended call or a briefing before there is a summary, `400` unknown comparison sample, `400`/`413` empty or oversized audio, `400`/`422` empty or too long owner message, `429` three owner messages already waiting, `502` a Sarvam call failed (the turn was not saved, so it can be retried).
