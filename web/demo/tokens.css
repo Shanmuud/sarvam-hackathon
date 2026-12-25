@@ -1,0 +1,57 @@
+/* Design tokens shared by the landing page and the demo. */
+:root {
+  color-scheme: dark;
+
+  --bg: #07151a;
+  --surface: #0f262d;
+  --ink: #f3f7f6;
+  --muted: #a9c2c2;
+  --white: #fff;
+  --line: rgb(255 255 255 / 14%);
+  --line-strong: rgb(255 255 255 / 32%);
+  --tint: rgb(255 255 255 / 6%);
+  --tint-hover: rgb(255 255 255 / 10%);
+
+  --saffron: #ff9d3b;
+  --saffron-hover: #ffb266;
+  --saffron-wash: rgb(255 157 59 / 8%);
+  --saffron-glow: rgb(255 157 59 / 18%);
+  --on-saffron: #1d1003;
+  --teal: #5eead4;
+  --teal-deep: #0f766e;
+  --teal-glow: rgb(13 148 136 / 24%);
+
+  --genuine: #15803d;
+  --spam: #b45309;
+  --scam: #c81e1e;
+  --switch-off: #5d7377;
+  --switch-on: #d97706;
+
+  /* The white example card and the phone bezels. */
+  --card: #fff;
+  --card-ink: #10201e;
+  --card-muted: #4b5d5a;
+  --bubble-caller: #eef1f4;
+  --bubble-agent: #d9f2ee;
+  --bezel-ink: #02080a;
+  --shadow: rgb(0 0 0 / 48%);
+
+  --space-1: 0.5rem;
+  --space-2: 0.75rem;
+  --space-3: 1rem;
+  --space-4: 1.5rem;
+  --space-5: 2rem;
+  --space-6: 3.5rem;
+
+  --text-xs: 0.75rem;
+  --text-s: 0.875rem;
+  --text-m: 1rem;
+  --text-card: 1.0625rem;
+  --text-l: 1.25rem;
+  --text-xl: 1.75rem;
+  --text-hero: clamp(2.25rem, 1.4rem + 3.8vw, 4.25rem);
+
+  --radius: 1.25rem;
+  --pill: 99rem;
+  --touch: 3rem; /* 48px: the larger of the two platform minimums. */
+}
