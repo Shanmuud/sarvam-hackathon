@@ -126,13 +126,16 @@ def respond(transcript: list[dict], language: str, warning: str = "") -> tuple[s
     return reply.strip(), last_turn or data.get("done") is True
 
 
-def relay(messages: list[str], language: str) -> str | None:
-    """The owner's messages in the caller's language, or None if they cannot be translated now."""
-    try:
-        return " ".join(sarvam.translate(text, language) for text in messages)
-    except sarvam.SarvamError as e:
-        log.warning("Owner message not translated, keeping it queued: %s", e)
-        return None
+def relay(messages: list[str], language: str) -> list[str | None]:
+    """Each owner message in the caller's language, None for one that cannot be translated now."""
+    translated = []
+    for text in messages:
+        try:
+            translated.append(sarvam.translate(text, language))
+        except sarvam.SarvamError as e:
+            log.warning("Owner message not translated: %s", e)
+            translated.append(None)
+    return translated
 
 
 def _without_owner(transcript: list[dict]) -> list[dict]:
@@ -140,7 +143,10 @@ def _without_owner(transcript: list[dict]) -> list[dict]:
 
 
 def _as_text(transcript: list[dict]) -> str:
-    return "\n".join(f"{line['role']}: {line['text']}" for line in transcript)
+    # A message the owner typed but the caller never heard is not part of the call.
+    return "\n".join(
+        f"{line['role']}: {line['text']}" for line in transcript if not line.get("failed")
+    )
 
 
 def _write_up(conversation: str) -> dict:

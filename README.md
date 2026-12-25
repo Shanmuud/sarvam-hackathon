@@ -29,7 +29,18 @@ uvicorn server.app:app
 
 Run one server process (no `--workers`): call state lives in memory, mirrored to `server/data/calls.json`. Set `HAANJI_DATA_DIR` to move it.
 
-There is no authentication and CORS is open, so keep it on localhost or behind your own access control. Anyone who can reach it can read transcripts and spend your credits.
+### Security settings
+
+Set these as environment variables. With none set the app is in demo mode: anyone who can reach it can read transcripts, so keep it on localhost or set an owner token.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `HAANJI_OWNER_TOKEN` | unset (open) | Every `/api/*` route needs the header `X-Owner-Token`, except the ones a caller uses: `POST /api/calls`, `POST /api/calls/{id}/turn`, `POST /api/calls/{id}/end` and `/api/demo/*`. `/api/events` also accepts `?token=`. |
+| `HAANJI_ALLOWED_ORIGINS` | unset (same origin only) | Comma-separated origins allowed to call the API from a browser (CORS). |
+| `HAANJI_MAX_CALLS_PER_IP_HOUR` | `10` | New calls one address may start per hour, then `429`. |
+| `HAANJI_MAX_CALLS_PER_DAY` | `150` | New calls in any 24 hours, from everyone, then `429`. |
+
+Behind a reverse proxy, run uvicorn with `--proxy-headers --forwarded-allow-ips=<proxy address>` so the per-address cap sees the real caller.
 
 Tests (Sarvam calls are mocked, no key needed):
 
@@ -83,7 +94,7 @@ call = {
 ```
 
 - `live_risk` is `null` until the first caller turn with words. If Prism fails, the last value stays and the turn carries on.
-- `owner_message` queues the message and waits for any turn in progress. The next turn's `reply_text` is the translated message, and the transcript gets an `owner` line (as typed) followed by the `agent` line (as spoken). If translating or speaking it fails, the agent replies as usual and the message stays in `pending_owner_messages` for the next turn. A message still pending when the call ends was never delivered.
+- `owner_message` queues the message and waits for any turn in progress. The next turn's `reply_text` is the translated message, and the transcript gets an `owner` line (as typed) followed by the `agent` line (as spoken). If translating or speaking it fails, the agent replies as usual and the message is retried on the next turn, at most twice. After that it leaves the queue and appears in the transcript as an `owner` line with `failed: true`; it was never spoken. A message still pending when the call ends was never delivered either.
 - `reply_audio_b64` is a base64 wav. `language` is a BCP-47 code such as `hi-IN`. `started_at` and `ts` are ISO 8601 UTC.
 - `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then returns the call with its summary, waiting until it is ready.
 - `summary` is `null` while the call is live, briefly after `done` while it is being written, if the caller never said anything, or if Sarvam failed. In the last case, call `/end` again to retry.

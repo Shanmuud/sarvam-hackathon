@@ -251,7 +251,7 @@ def test_bad_requests(client, fake):
     assert say(client, call_id, b"").status_code == 400
 
 
-def test_static_pages_and_cors(fake, tmp_path):
+def test_static_pages(fake, tmp_path):
     web = tmp_path / "web"
     for page in ("caller", "dashboard"):
         (web / page).mkdir(parents=True)
@@ -260,8 +260,6 @@ def test_static_pages_and_cors(fake, tmp_path):
     assert "caller" in client.get("/caller").text
     assert "dashboard" in client.get("/dashboard").text
     assert client.get("/api/calls").json() == []
-    r = client.get("/api/calls", headers={"Origin": "http://elsewhere.test"})
-    assert r.headers["access-control-allow-origin"] == "*"
 
 
 def get_call(client, call_id):

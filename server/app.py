@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from server import agent, sarvam
+from server import agent, sarvam, security
 from server.store import Store
 
 log = logging.getLogger("haanji")
@@ -21,6 +21,7 @@ WEB_DIR = ROOT / "web"
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
 MAX_OWNER_CHARS = 500
 MAX_PENDING_MESSAGES = 3  # keeps one spoken reply short
+MAX_OWNER_RETRIES = 2  # then the message is marked failed and dropped from the queue
 
 
 class OwnerMessage(BaseModel):
@@ -35,10 +36,32 @@ def _line(role: str, text: str) -> dict:
     return {"role": role, "text": text, "ts": _now()}
 
 
+def _timestamp(iso: str) -> float:
+    return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+
+
+def _owner_line(message: dict, **extra) -> dict:
+    return {"role": "owner", "text": message["text"], "ts": message["ts"], **extra}
+
+
 def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB_DIR) -> FastAPI:
     app = FastAPI(title="Haan Ji")
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
     store = Store(data_dir or os.environ.get("HAANJI_DATA_DIR") or ROOT / "server" / "data")
+    limiter = security.CallLimiter(
+        int(os.environ.get("HAANJI_MAX_CALLS_PER_IP_HOUR") or 10),
+        int(os.environ.get("HAANJI_MAX_CALLS_PER_DAY") or 150),
+        [_timestamp(call["started_at"]) for call in store.list() if call.get("started_at")],
+    )
+    app.add_middleware(security.OwnerGate, token=os.environ.get("HAANJI_OWNER_TOKEN"))
+    # Added after the gate so it wraps it: preflights need no token and a 401 stays readable.
+    origins = [o.strip().rstrip("/") for o in os.environ.get("HAANJI_ALLOWED_ORIGINS", "").split(",")]
+    if any(origins):
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=[o for o in origins if o],
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
 
     @app.exception_handler(sarvam.SarvamError)
     def sarvam_failed(request: Request, exc: sarvam.SarvamError):
@@ -64,7 +87,10 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             return call
 
     @app.post("/api/calls")
-    def start_call():
+    def start_call(request: Request):
+        refusal = limiter.refusal(request.client.host if request.client else "unknown")
+        if refusal:
+            raise HTTPException(429, refusal)
         language = agent.DEFAULT_LANGUAGE
         audio = sarvam.tts(agent.GREETING, language, store.tts_dir)
         call = {
@@ -113,22 +139,26 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
                 language = call["language"]
 
             pending = call.get("pending_owner_messages", [])
-            relayed = agent.relay([m["text"] for m in pending], language) if pending else None
-            if relayed:
+            # After a failure the oldest goes alone, so one bad message cannot sink the others.
+            batch = pending[:1] if pending and pending[0].get("attempts") else pending
+            translations = agent.relay([m["text"] for m in batch], language)
+            sent = [(m, said) for m, said in zip(batch, translations) if said]
+            unsent = [m for m, said in zip(batch, translations) if not said]
+            reply_audio = None
+            if sent:
                 # The owner's message is the reply, word for word.
-                delivered = transcript + [{"role": "owner", **m} for m in pending]
-                reply, done = relayed, agent.is_last_turn(delivered)
+                reply = " ".join(said for _, said in sent)
+                delivered = transcript + [_owner_line(m) for m, _ in sent]
+                done = agent.is_last_turn(delivered)
                 if done:
                     reply = f"{reply} {agent.GOODBYE.get(language, agent.GOODBYE['en-IN'])}"
                 try:
                     reply_audio = sarvam.tts(reply, language, store.tts_dir)
                 except sarvam.SarvamError as e:
                     # A message Bulbul will not speak must not fail every later turn.
-                    log.warning("Owner message not spoken, keeping it queued: %s", e)
-                    relayed = None
-                else:
-                    transcript, pending = delivered, []
-            if not relayed:
+                    log.warning("Owner message not spoken: %s", e)
+                    sent, unsent = [], batch
+            if not sent:
                 if caller_text:
                     warning = ""
                     if agent.is_risky(risk, previous):
@@ -137,6 +167,15 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
                 else:
                     reply, done = agent.REPEAT.get(language, agent.REPEAT["en-IN"]), False
                 reply_audio = sarvam.tts(reply, language, store.tts_dir)
+
+            gone = [m for m, _ in sent]
+            for message in unsent:
+                message["attempts"] = message.get("attempts", 0) + 1
+                if message["attempts"] > MAX_OWNER_RETRIES:
+                    gone.append(message)
+                    transcript.append(_owner_line(message, failed=True))
+            transcript += [_owner_line(m) for m, _ in sent]
+            pending = [m for m in pending if m not in gone]
 
             # Saved only now, so a failed Sarvam call leaves the turn safe to retry.
             call["language"] = language
