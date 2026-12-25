@@ -18,6 +18,9 @@ from server.store import Store
 log = logging.getLogger("haanji")
 
 MAX_OWNER_RETRIES = 2  # then the message is marked failed and dropped from the queue
+# Each turn can spend credits, so heard or not, failed or not, they all count.
+MAX_TURNS_PER_CALL = 12
+MAX_SUMMARY_ATTEMPTS = 3  # for the public routes; the owner may always ask again
 
 
 def now() -> str:
@@ -54,6 +57,8 @@ class Calls:
     def __init__(self, store: Store):
         self.store = store
         self._cautions: dict[str, str] = {}  # why each live call looked risky at its last score
+        self._turns: dict[str, int] = {}
+        self._summaries: dict[str, int] = {}
 
     def require(self, call_id: str) -> dict:
         call = self.store.get(call_id)
@@ -73,7 +78,9 @@ class Calls:
         with self.store.busy(call_id):
             if self.require(call_id)["status"] != "live":
                 raise HTTPException(409, "Call has ended")
-            caller_text, detected = sarvam.stt(audio)
+            count = self._turns[call_id] = self._turns.get(call_id, 0) + 1
+            # Past the limit (earlier turns failed) the audio is not even transcribed.
+            caller_text, detected = ("", None) if count > MAX_TURNS_PER_CALL else sarvam.stt(audio)
             heard = line("caller", caller_text) if caller_text else None
             # The owner sees the words now, not when the reply is ready.
             with self.editing(call_id) as call:
@@ -87,7 +94,7 @@ class Calls:
             if heard and not call["hangup_requested"]:
                 scoring = agent.POOL.submit(self._score, call_id, call["transcript"])
             try:
-                reply = self._reply(call, language, heard, earlier)
+                reply = self._reply(call, language, heard, earlier, count >= MAX_TURNS_PER_CALL)
                 # The owner hung up while this goodbye was being made: there is no next turn.
                 if reply.done and not reply.hung_up and self.require(call_id)["hangup_requested"]:
                     reply = self._hang_up(language)
@@ -131,9 +138,12 @@ class Calls:
         text = agent.hangup_warning(language)
         return Reply(text, sarvam.tts(text, language, self.store.tts_dir), True, hung_up=True)
 
-    def _reply(self, call: dict, language: str, heard: dict | None, earlier: str) -> Reply:
+    def _reply(self, call: dict, language: str, heard: dict | None, earlier: str, last: bool) -> Reply:
         if call["hangup_requested"]:
             return self._hang_up(language)  # queued messages stay undelivered
+        if last:  # nothing more may be spent on this call
+            text = agent.GOODBYE.get(language, agent.GOODBYE["en-IN"])
+            return Reply(text, sarvam.tts(text, language, self.store.tts_dir), True)
         transcript, queue = call["transcript"], call["pending_owner_messages"]
 
         # After a failure the oldest goes alone, so one bad message cannot sink the others.
@@ -184,12 +194,15 @@ class Calls:
             if reply.hung_up:
                 call["ended_by"] = "owner"
 
-    def finish(self, call_id: str, ended_by: str | None = None) -> dict:
+    def finish(self, call_id: str, ended_by: str | None = None, owner: bool = False) -> dict:
         """End the call and summarise it. Safe to repeat; retries a summary that failed."""
         with self.store.busy(call_id):
             call = self.require(call_id)
-            if call["status"] == "ended" and call["summary_status"] in ("ready", "empty"):
-                return call
+            if call["status"] == "ended":
+                if call["summary_status"] in ("ready", "empty"):
+                    return call
+                if not owner and self._summaries.get(call_id, 0) >= MAX_SUMMARY_ATTEMPTS:
+                    return call
             with self.editing(call_id) as call:
                 if call["status"] != "ended":
                     call["status"], call["ended_by"] = "ended", ended_by
@@ -198,6 +211,7 @@ class Calls:
             if call["summary_status"] == "empty":
                 return call
 
+            self._summaries[call_id] = self._summaries.get(call_id, 0) + 1
             try:
                 summary = agent.summarise(call["transcript"])
             except Exception:  # whatever went wrong, the summary must not stay pending

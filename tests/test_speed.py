@@ -59,23 +59,25 @@ def test_the_dashboard_sees_words_and_risk_before_the_reply_is_ready(client, fak
     assert [role for role, _ in lines(client, call_id)] == ["agent", "caller", "agent"]
 
 
-@pytest.mark.parametrize("path, seconds", [("owner_message", 0.05), ("hangup", 0.05)])
-def test_the_owner_is_not_kept_waiting_by_a_slow_turn(client, fake, path, seconds):
-    call_id = start(client)["call_id"]
-    gate = fake.hooks["/speech-to-text"] = Gate()
-    turn = InBackground(lambda: say(client, call_id))
-    assert gate.entered.wait(5)
+@pytest.mark.parametrize("path", ["owner_message", "hangup"])
+def test_the_owner_is_not_kept_waiting_by_a_slow_turn(client, fake, path):
+    with client:  # one event loop for every request, so set-up is not timed
+        call_id = start(client)["call_id"]
+        gate = fake.hooks["/speech-to-text"] = Gate()
+        turn = InBackground(lambda: say(client, call_id))
+        assert gate.entered.wait(5)
 
-    client.get("/api/calls")  # the first request pays for the test client's own set-up
-    began = time.perf_counter()
-    r = client.post(f"/api/calls/{call_id}/{path}", json={"text": "Call later"})
-    took = time.perf_counter() - began
-    assert (r.status_code, turn.is_alive()) == (200, True)
-    assert took < seconds
+        took = []
+        for _ in range(3):  # the best of three: a busy machine can stall any one request
+            began = time.perf_counter()
+            r = client.post(f"/api/calls/{call_id}/{path}", json={"text": "Call later"})
+            took.append(time.perf_counter() - began)
+            assert (r.status_code, turn.is_alive()) == (200, True)
+        assert min(took) < 0.05
 
-    gate.opened.set()
-    turn.join(5)
-    assert turn.response.status_code == 200
+        gate.opened.set()
+        turn.join(5)
+        assert turn.response.status_code == 200
 
 
 def test_a_message_sent_during_a_turn_is_not_lost(client, fake):

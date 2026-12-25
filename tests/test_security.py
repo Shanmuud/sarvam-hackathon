@@ -2,7 +2,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from server import security
+from server import agent, security
 from server.app import create_app
 from tests.test_app import (  # noqa: F401  (fake and client are fixtures)
     client, fake, get_call, pending, say, send, start,
@@ -224,3 +224,68 @@ def test_an_undelivered_message_is_left_out_of_the_summary(client, fake):
         if "You summarise" in body["messages"][0]["content"]
     ]
     assert sent and "Secret plan" not in sent[-1]
+
+
+# --- What the public routes give away ----------------------------------------
+
+def test_ending_a_call_tells_a_caller_nothing_the_owner_owns(make_app):
+    client = TestClient(make_app(HAANJI_OWNER_TOKEN="s3cret"))
+    owner = {"X-Owner-Token": "s3cret"}
+    call_id = start(client)["call_id"]
+    say(client, call_id)
+    client.post(f"/api/calls/{call_id}/owner_message", json={"text": "PRIVATE note"}, headers=owner)
+
+    for headers in ({}, {"X-Owner-Token": "wrong"}):
+        r = client.post(f"/api/calls/{call_id}/end", headers=headers)
+        assert r.json() == {"call_id": call_id, "status": "ended"}
+    full = client.post(f"/api/calls/{call_id}/end", headers=owner).json()
+    assert full["summary"]["who"] == "Ramesh" and full["pending_owner_messages"]
+
+
+def test_without_a_token_ending_a_call_still_returns_it(client, fake):
+    call_id = start(client)["call_id"]
+    assert client.post(f"/api/calls/{call_id}/end").json()["transcript"]
+
+
+# --- One call cannot spend without limit -------------------------------------
+
+def test_a_call_of_silent_turns_is_ended(client, fake):
+    fake.transcript, fake.language = "", None
+    call_id = start(client)["call_id"]
+    bodies = [say(client, call_id).json() for _ in range(12)]
+
+    assert [body["done"] for body in bodies] == [False] * 11 + [True]
+    assert bodies[-1]["reply_text"] == agent.GOODBYE["hi-IN"]
+    assert say(client, call_id).status_code == 409
+    assert fake.count("/speech-to-text") == 12
+    assert get_call(client, call_id)["status"] == "ended"
+
+
+def test_failed_turns_count_towards_the_limit_too(client, fake):
+    call_id = start(client)["call_id"]
+    fake.tts_status = 500
+    assert [say(client, call_id).status_code for _ in range(12)] == [502] * 12
+
+    fake.tts_status = 200
+    spent = len(fake.requests)
+    body = say(client, call_id).json()
+    assert (body["done"], body["reply_text"]) == (True, agent.GOODBYE["hi-IN"])
+    paid_for = {path for path, *_ in fake.requests[spent:]}
+    assert "/speech-to-text" not in paid_for
+    assert get_call(client, call_id)["status"] == "ended"
+
+
+def test_a_caller_cannot_retry_a_failed_summary_for_ever(client, fake):
+    call_id = start(client)["call_id"]
+    say(client, call_id)
+    fake.chat_status = 500
+
+    def write_ups():
+        return sum("You summarise" in b["messages"][0]["content"] for b in fake.bodies("/v1/chat/completions"))
+
+    for _ in range(8):
+        assert client.post(f"/api/calls/{call_id}/end").status_code == 200
+    assert write_ups() == 3
+
+    fake.chat_status = 200  # the owner may still ask again
+    assert client.post(f"/api/calls/{call_id}/summary/retry").json()["summary_status"] == "ready"

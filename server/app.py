@@ -66,7 +66,8 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
         [_timestamp(call["started_at"]) for call in store.list() if call.get("started_at")],
     )
     app.add_middleware(security.NoStore)
-    app.add_middleware(security.OwnerGate, token=os.environ.get("HAANJI_OWNER_TOKEN"))
+    owner_token = os.environ.get("HAANJI_OWNER_TOKEN")
+    app.add_middleware(security.OwnerGate, token=owner_token)
     # Added after the gate so it wraps it: preflights need no token and a 401 stays readable.
     origins = [o.strip().rstrip("/") for o in os.environ.get("HAANJI_ALLOWED_ORIGINS", "").split(",")]
     if any(origins):
@@ -142,9 +143,13 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
         return call
 
     @app.post("/api/calls/{call_id}/end")
-    def end_call(call_id: str):
+    def end_call(call_id: str, request: Request):
         calls.require(call_id)
-        return calls.finish(call_id, ended_by="caller")
+        call = calls.finish(call_id, ended_by="caller")
+        if owner_token and not security.from_owner(request.scope["headers"], owner_token):
+            # A caller may end the call, but the record of it is the owner's.
+            return {"call_id": call_id, "status": call["status"]}
+        return call
 
     @app.post("/api/calls/{call_id}/hangup")
     def hang_up_call(call_id: str):
@@ -159,7 +164,7 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
     def retry_summary(call_id: str):
         if calls.require(call_id)["status"] != "ended":
             raise HTTPException(409, "Call is still live")
-        return calls.finish(call_id)
+        return calls.finish(call_id, owner=True)
 
     @app.get("/api/events")
     async def call_events():

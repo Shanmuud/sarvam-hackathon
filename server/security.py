@@ -27,6 +27,15 @@ def _route_path(scope) -> str:
     return re.sub(r"^" + re.escape(root) + r"(?=/|$)", "", scope["path"])
 
 
+def from_owner(headers: list[tuple[bytes, bytes]], token: str) -> bool:
+    """True if the request's X-Owner-Token header holds the owner's token."""
+    return _matches((value for name, value in headers if name == b"x-owner-token"), token.encode("utf-8"))
+
+
+def _matches(offered, token: bytes) -> bool:
+    return any(hmac.compare_digest(value, token) for value in offered)
+
+
 class OwnerGate:
     """Asks for the owner's token on every /api/ route a caller does not need.
 
@@ -35,7 +44,7 @@ class OwnerGate:
 
     def __init__(self, app, token: str | None):
         self.app = app
-        self.token = token.encode("utf-8") if token else None
+        self.token = token
 
     async def __call__(self, scope, receive, send):
         if self.token and scope["type"] in ("http", "websocket"):
@@ -46,11 +55,12 @@ class OwnerGate:
         await self.app(scope, receive, send)
 
     def _has_token(self, scope, path: str) -> bool:
-        offered = [value for name, value in scope["headers"] if name == b"x-owner-token"]
-        if path == EVENTS_PATH:
-            query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
-            offered += [value.encode("utf-8") for value in query.get("token", [])]
-        return any(hmac.compare_digest(value, self.token) for value in offered)
+        if from_owner(scope["headers"], self.token):
+            return True
+        if path != EVENTS_PATH:
+            return False
+        query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+        return _matches((value.encode("utf-8") for value in query.get("token", [])), self.token.encode("utf-8"))
 
     async def _refuse(self, scope, receive, send):
         if scope["type"] == "websocket":

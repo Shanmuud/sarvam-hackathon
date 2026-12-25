@@ -40,6 +40,8 @@ Set these as environment variables. With none set the app is in demo mode: anyon
 | `HAANJI_MAX_CALLS_PER_IP_HOUR` | `10` | New calls one address may start per hour, then `429`. |
 | `HAANJI_MAX_CALLS_PER_DAY` | `150` | New calls in any 24 hours, from everyone, then `429`. |
 
+The dashboard in `web/` does not send the token yet (nor show `summary_status` or `failed` lines): until it does, setting a token leaves `/dashboard` unable to load calls.
+
 Behind a reverse proxy, run uvicorn with `--proxy-headers --forwarded-allow-ips=<proxy address>` so the per-address cap sees the real caller.
 
 Tests (Sarvam calls are mocked, no key needed):
@@ -79,7 +81,7 @@ In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `p
 | `POST /api/calls` | none | `{call_id, reply_text, reply_audio_b64, language}` (greeting: "Haan ji, main Kavalis AI assistant bol rahi hoon. Kaun bol raha hai?") |
 | `POST /api/calls/{id}/turn` | multipart field `audio` (webm/opus or wav, up to 30 s) | `{caller_text, language, reply_text, reply_audio_b64, done}` |
 | `POST /api/calls/{id}/owner_message` | JSON `{text}`, up to 500 characters | `call` |
-| `POST /api/calls/{id}/end` | none | `call` |
+| `POST /api/calls/{id}/end` | none | `call`; with an owner token set, a request without it gets only `{call_id, status}` |
 | `POST /api/calls/{id}/hangup` | `{}` | `call` (owner). The caller's next turn is answered with a warning in their language and `done: true` |
 | `POST /api/calls/{id}/summary/retry` | none | `call`, with the summary written again if it had failed |
 | `GET /api/events` | none (`?token=` when an owner token is set) | Server-Sent Events: `event: call` with `data: <call>` on every change, and a comment every 15 s of quiet |
@@ -106,7 +108,8 @@ call = {
 - `owner_message` queues the message and returns at once, also during a turn. The next turn's `reply_text` is the message in the caller's language (translated unless it is visibly in it already), and the transcript gets an `owner` line (as typed) followed by the `agent` line (as spoken). If translating or speaking it fails, the agent replies as usual and the message is retried on the next turn, at most twice. After that it leaves the queue and appears in the transcript as an `owner` line with `failed: true`; it was never spoken. A message still pending when the call ends was never delivered either.
 - `reply_audio_b64` is a base64 wav. `language` is a BCP-47 code such as `hi-IN`. `started_at` and `ts` are ISO 8601 UTC.
 - `live_risk.reason` names the most serious sign Prism sees: OTP/PIN, money, identity details, threats, an unproven official claim, a sales pitch, a doorstep delivery OTP (uncertain: the agent asks which shop and what item, and the scam score is held at 0.45 unless anything else is wrong), secrecy or isolation, a remote-access app, a call-forwarding code, a "safe custody" account, entering a PIN to receive money, or a contraband parcel.
-- `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then returns the call with its summary, waiting until it is ready.
+- A call gets at most 12 turns, counting silent and failed ones: the last is answered with a goodbye and ends it. `/end` tries a failed summary at most three times in all; `/summary/retry` always tries.
+- `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then waits until the summary is ready.
 - `summary` is `null` unless `summary_status` is `ready`. `pending`: the call is live or the summary is being written. `empty`: the caller never said anything. `failed`: writing it went wrong or was interrupted by a restart; use `/summary/retry` (or `/end` again).
 - `GET` responses under `/api/calls` carry `Cache-Control: no-store`.
 - Errors: `404` unknown call, `409` turn, owner message or hang-up on an ended call (and summary retry on a live one), `400`/`413` empty or oversized audio, `400`/`422` empty or too long owner message, `429` three owner messages already waiting, `502` `Sarvam request failed (HTTP n)`: the turn was not saved, so it can be retried, and what Sarvam answered is only in the server log.
