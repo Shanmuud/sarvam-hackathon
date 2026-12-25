@@ -740,3 +740,18 @@ def test_store_repairs_a_file_that_already_holds_nan(tmp_path):
     assert store.get("a") == {"call_id": "a", "scores": [None, None, None, 1]}
     store.save({"call_id": "b"})
     assert [call["call_id"] for call in store.list()] == ["b", "a"]
+
+
+@pytest.mark.parametrize("prism_status", [200, 500])
+def test_live_call_with_null_risk_scores_takes_another_turn(fake, tmp_path, prism_status):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "calls.json").write_text(
+        '[{"call_id": "old", "status": "live", "language": "hi-IN", "transcript": [], "summary": null, '
+        '"live_risk": {"genuine": NaN, "spam": NaN, "scam": NaN, "reason": ""}}]', encoding="utf-8")
+    client = TestClient(create_app(data_dir=data, web_dir=tmp_path / "web"))
+    fake.prism_status = prism_status
+
+    assert say(client, "old").status_code == 200
+    expected = {**fake.risk, "reason": "no warning signs"} if prism_status == 200 else None
+    assert get_call(client, "old")["live_risk"] == expected

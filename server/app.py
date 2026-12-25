@@ -103,6 +103,8 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             language = agent.speakable(detected, call["language"])
             transcript = list(call["transcript"])
             previous = call.get("live_risk")
+            if previous and previous.get("scam") is None:
+                previous = None  # a repaired calls.json holds null where it had NaN
             risk = previous
             if caller_text:
                 transcript.append(_line("caller", caller_text))
