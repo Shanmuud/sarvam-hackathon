@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# 1. Fail if .env is tracked or staged
+if git ls-files --error-unmatch .env >/dev/null 2>&1; then
+  echo "FAIL: .env is tracked by git!" >&2
+  exit 1
+fi
+
+# 2. Python syntax check on all tracked/local .py files
+PY_BIN="python"
+if ! command -v "$PY_BIN" >/dev/null 2>&1; then
+  PY_BIN="python3"
+fi
+
+mapfile -t PY_FILES < <(find . -maxdepth 4 -name '*.py' -not -path './.git/*' -not -path './.venv/*' -not -path './venv/*' -not -path '*/__pycache__/*')
+if [ "${#PY_FILES[@]}" -gt 0 ]; then
+  "$PY_BIN" -m py_compile "${PY_FILES[@]}"
+fi
+
+# 3. JS syntax check on web/**/*.js if present
+if [ -d web ] && command -v node >/dev/null 2>&1; then
+  mapfile -t JS_FILES < <(find web -name '*.js' -not -path '*/node_modules/*')
+  for f in "${JS_FILES[@]}"; do
+    node --check "$f"
+  done
+fi
+
+# 4. Run pytest fast if tests/ exists
+if [ -d tests ]; then
+  if "$PY_BIN" -m pytest --version >/dev/null 2>&1; then
+    "$PY_BIN" -m pytest -q
+  else
+    echo "WARN: tests/ exists but pytest is not installed for $PY_BIN" >&2
+    exit 1
+  fi
+fi
+
+echo "test_fast: OK"

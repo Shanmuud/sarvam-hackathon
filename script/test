@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+./script/test_fast
+
+# Full verbose pytest run when tests/ exists
+PY_BIN="python"
+if ! command -v "$PY_BIN" >/dev/null 2>&1; then
+  PY_BIN="python3"
+fi
+
+if [ -d tests ]; then
+  "$PY_BIN" -m pytest -v
+fi
+
+echo "test (full): OK"
