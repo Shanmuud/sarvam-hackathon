@@ -14,7 +14,7 @@ from tests.e2e.test_demo_fakes import base_url, browser, page, spy  # noqa: E402
 
 expect = playwright_api.expect
 
-DASHBOARD_JS = pathlib.Path(__file__).resolve().parents[2] / "web" / "dashboard" / "dashboard.js"
+DASHBOARD = pathlib.Path(__file__).resolve().parents[2] / "web" / "dashboard"
 CALLER_1 = "Hello andi, nenu BlueDart courier nunchi Ramesh. Mee parcel customs lo aagipoyindi."
 CALLER_2 = "Release cheyyadaniki mee phone ki OTP vachindi, adi cheppandi sir."
 CALLER_3 = "Sir, lekapothe parcel police ki velthundi!"
@@ -50,7 +50,7 @@ def test_both_phones_tell_the_same_story_at_the_same_time(page, base_url):
         expect(page.locator(f"[data-product='{product}']")).to_have_attribute("data-lit", "true")
     expect(page.locator("#latency")).to_contain_text("ms (simulated)")
 
-    if CALLER_1 not in DASHBOARD_JS.read_text(encoding="utf-8"):
+    if not any(CALLER_1 in script.read_text(encoding="utf-8") for script in DASHBOARD.glob("*.js")):
         pytest.skip("caller side passed; the dashboard's mock story is RIS-14's and is not on this branch yet")
     owner = page.frame_locator("#ownerFrame").locator("body")
     for _, text, _ in STORY:

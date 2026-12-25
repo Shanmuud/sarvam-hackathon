@@ -1,0 +1,28 @@
+"""The landing page copy for the Beta Testers track. No browser, no network."""
+import pathlib
+import re
+
+HTML = (pathlib.Path(__file__).resolve().parents[2] / "web" / "index.html").read_text(encoding="utf-8")
+TEXT = " ".join(re.sub(r"<[^>]+>", " ", HTML).split())
+
+
+def test_the_page_is_aimed_at_the_beta_testers_track():
+    assert "Beta Testers track" in TEXT
+    assert "track 05" not in TEXT
+
+
+def test_the_product_list_names_the_new_voice_and_a_working_translate():
+    products = re.search(r'<dl class="products">(.*?)</dl>', HTML, re.DOTALL).group(1)
+
+    assert "<dt>Sarvam's latest TTS model</dt>" in products
+    assert "<dt>Translate</dt>" in products
+    assert "In progress" not in TEXT
+
+
+def test_the_page_says_which_voice_speaks_live_replies_today():
+    assert "Live replies use Bulbul v3 today." in TEXT
+
+
+def test_the_page_states_no_statistics():
+    # The ticket allows a figure only beside a source link, and the page cites none.
+    assert not re.search(r"\d+(\.\d+)?\s*%|₹\s*\d|\bcrore\b|\blakh\b", TEXT)
