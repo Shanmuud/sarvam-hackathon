@@ -732,6 +732,8 @@ function render(calls) {
 
   // The server remembers a hang up that was asked for, also across a reload.
   for (const call of live) if (call.hangup_requested) hangupRequested.add(call.call_id);
+  // A live card that ends is replaced, so the keyboard follows the call to its new place.
+  const held = [...liveViews].find(([, view]) => view.el.contains(document.activeElement))?.[0];
   syncList($('live'), liveViews, live, liveCard);
   syncList($('fresh'), freshViews, fresh, freshCard);
   syncList($('history'), historyViews, past, historyItem);
@@ -741,6 +743,7 @@ function render(calls) {
   $('history-empty').hidden = past.length > 0;
   setStatus(live.length ? 'live' : 'ready', live.length ? 'On a call' : 'On duty');
 
+  if (held && !liveViews.has(held)) focusCall(held); // only now is the new card shown
   updateAlert(calls);
   checkForScams(calls);
   paintHangups();
@@ -801,6 +804,8 @@ function raiseAlert(call) {
   }
   // A finished warning still on screen is about to be covered, not lost.
   if (!alertLive && !$('alert').hidden && calls.has(alertCallId)) heldBack.push(calls.get(alertCallId));
+  // Read first: the keyboard must not stay on hang up once it means another call, or is gone.
+  const onOtherHangUp = document.activeElement === $('hangup') && call.call_id !== alertCallId;
   alertCallId = call.call_id;
   alertLive = call.status === 'live';
   const reason = capitalise((call.live_risk?.reason || 'suspicious caller').trim().replace(/[.!]+$/, ''));
@@ -815,6 +820,7 @@ function raiseAlert(call) {
   $('hangup-error').dataset.hangupError = call.call_id;
   paintHangups();
   openAlert();
+  if (onOtherHangUp) $('alert-view').focus({ preventScroll: true });
 
   if ('Notification' in window && Notification.permission === 'granted') {
     try {

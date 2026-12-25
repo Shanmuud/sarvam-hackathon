@@ -1410,3 +1410,65 @@ def test_the_no_scam_signals_tag_is_readable(page, serve):
 
     expect(tag).to_contain_text("No scam signals")
     assert contrast(tag) >= 4.5
+
+
+def test_enter_never_hangs_up_a_call_the_banner_has_just_switched_to(page, serve):
+    backend = two_live_scams(page, serve)
+    backend.push(make_call("second", status="live", verdict=None))
+    expect(page.locator("#hangup")).to_have_attribute("data-hangup", "second")
+    page.locator("#hangup").focus()
+
+    backend.push(make_call("second"))  # the covered first call returns to the banner
+    expect(page.locator("#hangup")).to_have_attribute("data-hangup", "first")
+
+    expect(page.locator("#alert-view")).to_be_focused()
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(500)
+    assert not backend.posts("/hangup")
+
+
+def test_a_newer_scam_takes_the_keyboard_off_hang_up(page, serve):
+    backend = two_live_scams(page, serve)
+    page.locator("#hangup").focus()
+
+    backend.push(make_call("second", status="live", verdict=None))
+
+    expect(page.locator("#hangup")).to_have_attribute("data-hangup", "second")
+    expect(page.locator("#alert-view")).to_be_focused()
+
+
+def test_a_finished_warning_that_takes_over_also_takes_the_keyboard(page, serve):
+    backend = two_live_scams(page, serve)
+    backend.push(make_call("other"))
+    expect(page.locator("#fresh .summary-card")).to_be_visible()
+    page.locator("#hangup").focus()
+
+    backend.push(make_call("first", scam=0.1, verdict="genuine"))
+
+    expect(page.locator("#alert-title")).to_have_text("Scam call detected")
+    expect(page.locator("#alert-view")).to_be_focused()
+
+
+def test_a_new_warning_does_not_pull_the_keyboard_out_of_the_message_box(page, serve):
+    backend = two_live_scams(page, serve)
+    box = page.locator("#say-first")
+    box.focus()
+
+    backend.push(make_call("second", status="live", verdict=None))
+
+    expect(page.locator("#hangup")).to_have_attribute("data-hangup", "second")
+    expect(box).to_be_focused()
+
+
+@pytest.mark.parametrize("on", [".btn-hangup", ".takeover input"])
+def test_the_keyboard_follows_a_live_card_to_its_finished_card(page, serve, on):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+    page.locator("#alert-close").click()
+    page.locator(f"#live {on}").focus()
+
+    backend.push(make_call(scam=0.1, verdict="genuine"))
+
+    expect(page.locator("#fresh .summary-card")).to_be_focused()
