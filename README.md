@@ -75,7 +75,7 @@ In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `p
 
 The tone is not yet applied to live call turns.
 
-**Listen for Amma/Papa.** `POST /api/calls/{id}/briefing` sums a finished call up in two sentences, translates them into Hindi, Telugu or Tamil with Sarvam Translate, and speaks them with Sarvam's latest TTS model: cheerful for a genuine call, a sigh and then reassurance for a scam. It is generated once per call and language.
+**Listen for Amma/Papa.** `POST /api/calls/{id}/briefing` sums a finished call up in two sentences, translates them into Hindi, Telugu or Tamil with Sarvam Translate, and speaks them with Sarvam's latest TTS model: cheerful for a genuine call, a sigh and then reassurance for a scam. It is cached per call and language, and remade if the voice setup changes.
 
 **Compare voices.** `GET /api/demo/tts-compare?sample=hinglish|hindi|telugu` speaks a fixed line with both models and reports each one's latency. It takes no other text, and results are cached on disk.
 

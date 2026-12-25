@@ -445,7 +445,9 @@ class LongTranslations(FakeSarvam):
         return response
 
 
-@pytest.mark.parametrize("verdict, ending", [("scam", "you are safe."), ("genuine", "what it was about.")])
+@pytest.mark.parametrize(
+    "verdict, ending", [("scam", "you are safe."), ("genuine", "what it was about."), ("spam", "ignore it.")]
+)
 def test_long_translations_fall_back_to_shorter_whole_sentences(monkeypatch, tmp_path, verdict, ending):
     fake = LongTranslations()
     monkeypatch.setattr(requests, "post", fake.post)
