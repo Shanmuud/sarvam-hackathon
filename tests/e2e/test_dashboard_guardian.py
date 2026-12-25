@@ -856,7 +856,7 @@ def test_block_survives_a_reload(page, serve):
 
 # ---------- never "safe", and never share an OTP ----------
 
-GREEN = "rgb(21, 128, 61)"
+GREEN = "rgb(20, 108, 52)"  # --genuine
 SAFETY_LINE = "Never share a bank or UPI OTP or PIN on a call, whatever the score says."
 
 
@@ -1338,3 +1338,75 @@ def test_a_message_still_on_its_way_at_hang_up_is_not_promised(page, serve):
     page.locator("#hangup").click()
 
     expect(page.locator("#toast")).to_have_text("The call is ending, so Haan Ji may not say it")
+
+
+# ---------- screen readers and the keyboard ----------
+
+
+def test_an_unchanged_update_leaves_the_alert_alone(page, serve):
+    """It is a live region: rewriting it makes a screen reader say the warning again."""
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+    expect(page.locator("#alert")).to_be_visible()
+    page.wait_for_timeout(500)
+    page.evaluate("""() => {
+        window.changes = 0;
+        new MutationObserver((records) => { window.changes += records.length; })
+            .observe(document.getElementById('alert'),
+                     { subtree: true, childList: true, characterData: true, attributes: true });
+    }""")
+
+    for _ in range(3):
+        backend.push(make_call(status="live", verdict=None))
+    page.wait_for_timeout(1_500)
+
+    assert page.evaluate("window.changes") == 0
+
+
+@pytest.mark.parametrize("button", ["#alert-view", "#alert-close"])
+@pytest.mark.parametrize("where", ["fresh", "history"])
+def test_closing_a_finished_warning_leaves_the_keyboard_on_its_call(page, serve, button, where):
+    backend, base_url = serve()
+    if where == "fresh":
+        open_dashboard(page, base_url)
+        expect(page.locator("#stream")).to_be_visible()
+        backend.push(make_call())
+        target = page.locator("#fresh .summary-card")
+    else:  # a call that was live when the page loaded, and failed to get a summary until later
+        backend.put(make_call(verdict=None, summary_status="pending"))
+        open_dashboard(page, base_url)
+        expect(page.locator("#stream")).to_be_visible()
+        backend.push(make_call())
+        target = page.locator("#history .row")
+    expect(page.locator("#alert")).to_be_visible()
+
+    page.locator(button).press("Enter")
+
+    expect(page.locator("#alert")).to_be_hidden()
+    expect(target).to_be_focused()
+
+
+def test_a_warning_that_closes_itself_hands_the_keyboard_to_the_call(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+    page.locator("#hangup").focus()
+
+    backend.push(make_call(scam=0.1, verdict="genuine"))
+
+    expect(page.locator("#alert")).to_be_hidden()
+    expect(page.locator("#fresh .summary-card")).to_be_focused()
+
+
+def test_the_no_scam_signals_tag_is_readable(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(scam=0.1, verdict="genuine"))
+    open_dashboard(page, base_url)
+
+    tag = page.locator("#history .verdict.small")
+
+    expect(tag).to_contain_text("No scam signals")
+    assert contrast(tag) >= 4.5

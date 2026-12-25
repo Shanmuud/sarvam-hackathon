@@ -488,16 +488,19 @@ function createTakeover(callId, onSent) {
 const hangupRequested = new Set();
 const hangupErrors = new Map();
 
+// The banner is a live region, so these write only on a change. A screen reader would
+// read the whole warning again otherwise.
 function paintHangup(button) {
   const asked = hangupRequested.has(button.dataset.hangup);
-  button.textContent = asked ? 'Ending the call…' : 'Warn & hang up';
-  button.setAttribute('aria-disabled', String(asked));
+  const label = asked ? 'Ending the call…' : 'Warn & hang up';
+  if (button.textContent !== label) button.textContent = label;
+  if (button.getAttribute('aria-disabled') !== String(asked)) button.setAttribute('aria-disabled', String(asked));
 }
 
 function paintHangupError(node) {
   const message = hangupErrors.get(node.dataset.hangupError) || '';
   if (node.textContent !== message) node.textContent = message;
-  node.hidden = !message;
+  if (node.hidden !== !message) node.hidden = !message;
 }
 
 function paintHangups() {
@@ -612,6 +615,7 @@ function summarySlot() {
 
 function freshCard(call) {
   const card = el('article', 'card summary-card');
+  card.tabIndex = -1; // takes the keyboard when its warning is closed
   const top = el('div', 'card-top');
   const tag = el('span', 'verdict');
   const meta = el('span', 'meta');
@@ -796,7 +800,7 @@ function raiseAlert(call) {
     return;
   }
   // A finished warning still on screen is about to be covered, not lost.
-  if (!alertLive && !$('alert').hidden) heldBack.push(calls.get(alertCallId));
+  if (!alertLive && !$('alert').hidden && calls.has(alertCallId)) heldBack.push(calls.get(alertCallId));
   alertCallId = call.call_id;
   alertLive = call.status === 'live';
   const reason = capitalise((call.live_risk?.reason || 'suspicious caller').trim().replace(/[.!]+$/, ''));
@@ -825,8 +829,18 @@ function raiseAlert(call) {
 function updateAlert(list) {
   if (!alertLive || $('alert').hidden) return;
   if (list.some((call) => call.call_id === alertCallId && call.status === 'live')) return;
+  const id = alertCallId;
+  const held = $('alert').contains(document.activeElement);
   $('alert').hidden = true;
   nextAlert();
+  if (held && $('alert').hidden) focusCall(id);
+}
+
+// Where the keyboard goes when the banner it was on closes: the card, or the history row.
+function focusCall(id) {
+  const card = (freshViews.get(id) || liveViews.get(id) || historyViews.get(id))?.el;
+  // Without scrolling: View does its own, and a dismissal should not move the page.
+  (card?.querySelector('.row') || card)?.focus({ preventScroll: true });
 }
 
 // When a warning closes: a live scam it covered comes first, then one that finished meanwhile.
@@ -849,12 +863,17 @@ function measureAlert() {
 new ResizeObserver(measureAlert).observe($('alert'));
 
 $('alert-close').addEventListener('click', () => {
-  const card = alertLive ? liveViews.get(alertCallId)?.el : null;
-  dismissed.add(alertCallId);
+  const id = alertCallId;
+  const card = alertLive ? liveViews.get(id)?.el : null;
+  dismissed.add(id);
   $('alert').hidden = true;
   nextAlert();
-  // With no other warning, the keyboard moves on to the same button on the live card.
-  if (!card || !$('alert').hidden) return;
+  // With no other warning, the keyboard moves on to the call: on a live card, its hang up button.
+  if (!$('alert').hidden) return;
+  if (!card) {
+    focusCall(id);
+    return;
+  }
   const button = card.querySelector('[data-hangup]');
   button.focus();
   if (document.activeElement !== button) card.focus();
@@ -872,6 +891,7 @@ $('alert-view').addEventListener('click', () => {
   const view = freshViews.get(id) || liveViews.get(id) || historyViews.get(id);
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   view?.el.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
+  if ($('alert').hidden) focusCall(id);
 });
 
 function setupNotifications() {
