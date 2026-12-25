@@ -20,7 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
 MAX_OWNER_CHARS = 500
-MAX_PENDING_MESSAGES = 3  # keeps one spoken reply within Bulbul's text limit
+MAX_PENDING_MESSAGES = 3  # keeps one spoken reply short
 
 
 class OwnerMessage(BaseModel):
@@ -103,6 +103,8 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             language = agent.speakable(detected, call["language"])
             transcript = list(call["transcript"])
             previous = call.get("live_risk")
+            if previous and previous.get("scam") is None:
+                previous = None  # a repaired calls.json holds null where it had NaN
             risk = previous
             if caller_text:
                 transcript.append(_line("caller", caller_text))
@@ -114,19 +116,27 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             relayed = agent.relay([m["text"] for m in pending], language) if pending else None
             if relayed:
                 # The owner's message is the reply, word for word.
-                transcript += [{"role": "owner", **m} for m in pending]
-                pending = []
-                reply, done = relayed, agent.is_last_turn(transcript)
+                delivered = transcript + [{"role": "owner", **m} for m in pending]
+                reply, done = relayed, agent.is_last_turn(delivered)
                 if done:
                     reply = f"{reply} {agent.GOODBYE.get(language, agent.GOODBYE['en-IN'])}"
-            elif caller_text:
-                warning = ""
-                if agent.is_risky(risk, previous):
-                    warning = risk["reason"] or "possible scam"
-                reply, done = agent.respond(transcript, language, warning)
-            else:
-                reply, done = agent.REPEAT.get(language, agent.REPEAT["en-IN"]), False
-            reply_audio = sarvam.tts(reply, language, store.tts_dir)
+                try:
+                    reply_audio = sarvam.tts(reply, language, store.tts_dir)
+                except sarvam.SarvamError as e:
+                    # A message Bulbul will not speak must not fail every later turn.
+                    log.warning("Owner message not spoken, keeping it queued: %s", e)
+                    relayed = None
+                else:
+                    transcript, pending = delivered, []
+            if not relayed:
+                if caller_text:
+                    warning = ""
+                    if agent.is_risky(risk, previous):
+                        warning = risk["reason"] or "possible scam"
+                    reply, done = agent.respond(transcript, language, warning)
+                else:
+                    reply, done = agent.REPEAT.get(language, agent.REPEAT["en-IN"]), False
+                reply_audio = sarvam.tts(reply, language, store.tts_dir)
 
             # Saved only now, so a failed Sarvam call leaves the turn safe to retry.
             call["language"] = language

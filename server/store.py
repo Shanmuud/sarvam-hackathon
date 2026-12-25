@@ -16,7 +16,9 @@ class Store:
         self._calls: dict[str, dict] = {}  # insertion order = oldest first
         if self.path.exists():
             try:
-                for call in json.loads(self.path.read_text(encoding="utf-8")):
+                text = self.path.read_text(encoding="utf-8")
+                # A file written with NaN or Infinity in it loads them as null, so it can be saved again.
+                for call in json.loads(text, parse_constant=lambda constant: None):
                     self._calls[call["call_id"]] = call
             except (ValueError, KeyError, TypeError):
                 # Keep the unreadable file instead of overwriting it on the next save.
@@ -39,11 +41,11 @@ class Store:
 
     def save(self, call: dict) -> None:
         with self._lock:
-            self._calls[call["call_id"]] = copy.deepcopy(call)
+            calls = {**self._calls, call["call_id"]: copy.deepcopy(call)}
+            # Serialised before anything changes: NaN raises here and is never kept or written.
+            text = json.dumps(list(calls.values()), ensure_ascii=False, indent=2, allow_nan=False)
+            self._calls = calls
             self.data_dir.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".json.tmp")
-            tmp.write_text(
-                json.dumps(list(self._calls.values()), ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
+            tmp.write_text(text, encoding="utf-8")
             os.replace(tmp, self.path)

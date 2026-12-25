@@ -7,7 +7,9 @@ import requests
 from fastapi.testclient import TestClient
 
 from server import agent, sarvam
+from server import app as app_module
 from server.app import create_app
+from server.store import Store
 
 WAV = b"RIFF0000WAVEfake"
 WEBM = b"\x1a\x45\xdf\xa3fake-webm"
@@ -40,9 +42,13 @@ class FakeSarvam:
         self.stt_statuses = []
         self.tts_status = 200
         self.translate_status = 200
+        self.translation = None  # overrides the whole Translate answer
+        self.unspeakable = None  # Bulbul rejects any text containing this
         self.risk = {"genuine": 0.9, "spam": 0.06, "scam": 0.04}
         self.flag = "none"
         self.prism_body = None  # overrides the whole Prism answer
+        # What sarvam-105b answers when it judges the call in place of Prism.
+        self.judgement = {"verdict": "scam", "confidence": {"genuine": 1, "spam": 1, "scam": 2}}
 
     def post(self, url, headers=None, timeout=None, json=None, files=None, data=None):
         path = url.removeprefix(sarvam.API)
@@ -50,10 +56,13 @@ class FakeSarvam:
         self.requests.append((path, json, files, data))
         if path == "/text-to-speech":
             audio = f"{json['target_language_code']}:{json['text']}".encode()
-            return Response(self.tts_status, {"audios": [base64.b64encode(audio).decode()]})
+            rejected = self.unspeakable is not None and self.unspeakable in json["text"]
+            status = 400 if rejected else self.tts_status
+            return Response(status, {"audios": [base64.b64encode(audio).decode()]})
         if path == "/translate":
             translated = f"<{json['target_language_code']}>{json['input']}"
-            return Response(self.translate_status, {"translated_text": translated})
+            body = {"translated_text": translated} if self.translation is None else self.translation
+            return Response(self.translate_status, body)
         if path == "/speech-to-text":
             status = self.stt_statuses.pop(0) if self.stt_statuses else 200
             return Response(status, {"transcript": self.transcript, "language_code": self.language})
@@ -75,7 +84,7 @@ class FakeSarvam:
             elif system.startswith("You are Haan Ji"):
                 content = self.reply
             else:  # verdict fallback
-                content = {"verdict": "scam", "confidence": {"genuine": 1, "spam": 1, "scam": 2}}
+                content = self.judgement
             text = content if isinstance(content, str) else _dumps(content)
             return Response(self.chat_status, {"choices": [{"message": {"content": text}}]})
         raise AssertionError(f"unexpected URL {url}")
@@ -452,3 +461,297 @@ def test_missing_prism_flag_leaves_the_reason_empty(client, fake):
     say(client, call_id)
     assert get_call(client, call_id)["live_risk"]["reason"] == ""
     assert "possible scam" in system_prompt(fake)
+
+
+# --- Fallback branches -------------------------------------------------------
+
+FALLBACK_CONFIDENCE = {"genuine": 0.25, "spam": 0.25, "scam": 0.5}
+INF, NAN = float("inf"), float("nan")
+
+UNUSABLE_PROBABILITIES = {
+    "missing": None,
+    "not-a-dict": [0.1, 0.1, 0.8],
+    "empty": {},
+    "all-zero": {"genuine": 0, "spam": 0, "scam": 0},
+    "all-negative": {"genuine": -1, "spam": -1, "scam": -1},
+    "text": {"genuine": 0.1, "scam": "high"},
+    "null": {"genuine": 0.1, "scam": None},
+    "list": {"genuine": 0.1, "scam": [0.8]},
+    "inf": {"genuine": 0.1, "scam": INF},
+    "-inf": {"genuine": 0.1, "scam": -INF},
+    "nan": {"genuine": 0.1, "scam": NAN},
+    "huge-int": {"genuine": 0.1, "scam": 10**400},
+    "sum-overflows": {"genuine": 1e308, "scam": 1e308},
+}
+unusable = pytest.mark.parametrize(
+    "probabilities", UNUSABLE_PROBABILITIES.values(), ids=UNUSABLE_PROBABILITIES.keys()
+)
+
+
+def end(client, call_id):
+    return client.post(f"/api/calls/{call_id}/end").json()
+
+
+def stored_calls(tmp_path):
+    """calls.json read the strict way: NaN and Infinity are not JSON."""
+    def reject(constant):
+        raise AssertionError(f"calls.json holds {constant}, which is not valid JSON")
+
+    text = (tmp_path / "data" / "calls.json").read_text(encoding="utf-8")
+    return json.loads(text, parse_constant=reject)
+
+
+def chats(fake, marker):
+    """Chat requests whose system prompt contains marker."""
+    return [b for b in fake.bodies("/v1/chat/completions") if marker in b["messages"][0]["content"]]
+
+
+def prism_answer(probabilities, choice="scam"):
+    return {"answers": {"verdict": {"choice": choice, "probabilities": probabilities}}}
+
+
+@unusable
+def test_unusable_probabilities_are_rejected(probabilities):
+    with pytest.raises(ValueError):
+        agent._verdict_from("scam", probabilities)
+
+
+@unusable
+def test_unusable_prism_probabilities_fall_back_to_chat(client, fake, tmp_path, probabilities):
+    fake.prism_body = prism_answer(probabilities)
+    call_id = start(client)["call_id"]
+    assert say(client, call_id).status_code == 200
+    summary = end(client, call_id)["summary"]
+    assert (summary["verdict"], summary["confidence"]) == ("scam", FALLBACK_CONFIDENCE)
+    [call] = stored_calls(tmp_path)
+    assert call["live_risk"] is None
+
+
+@pytest.mark.parametrize("choice", ["phishing", None])
+def test_invalid_prism_choice_falls_back_to_the_highest_probability(client, fake, choice):
+    fake.prism_body = prism_answer({"genuine": 1, "spam": 1, "scam": 8}, choice)
+    call_id = start(client)["call_id"]
+    say(client, call_id)
+    summary = end(client, call_id)["summary"]
+    assert summary["verdict"] == "scam"
+    assert summary["confidence"] == {"genuine": 0.1, "spam": 0.1, "scam": 0.8}
+    assert chats(fake, "probabilities summing to 1") == []
+
+
+@pytest.mark.parametrize("judgement", [
+    {"verdict": "scam", "confidence": {"genuine": 0, "spam": 0, "scam": 0}},
+    {"verdict": "scam", "confidence": {"genuine": 0.1, "scam": INF}},
+    {"verdict": "scam", "confidence": {"genuine": 0.1, "scam": NAN}},
+    "{bad",
+], ids=["zero", "inf", "nan", "malformed"])
+@pytest.mark.parametrize("ended_by_agent", [True, False], ids=["done", "end"])
+def test_summary_is_retried_after_failure_and_written_once(client, fake, tmp_path, ended_by_agent, judgement):
+    fake.reply = {"reply": "धन्यवाद।", "done": ended_by_agent}
+    fake.prism_status = 500
+    fake.judgement = judgement
+    call_id = start(client)["call_id"]
+    assert say(client, call_id).status_code == 200
+
+    call = get_call(client, call_id) if ended_by_agent else end(client, call_id)
+    assert call["status"] == "ended" and call["summary"] is None
+    assert len(chats(fake, "probabilities summing to 1")) == 1
+    assert stored_calls(tmp_path)[0]["summary"] is None
+
+    fake.judgement = {"verdict": "spam", "confidence": {"genuine": 0, "spam": 1, "scam": 0}}
+    summary = end(client, call_id)["summary"]
+    assert (summary["verdict"], summary["confidence"]) == ("spam", {"genuine": 0, "spam": 1, "scam": 0})
+
+    spent = len(fake.requests)
+    assert end(client, call_id)["summary"] == summary
+    assert len(fake.requests) == spent
+
+
+@pytest.mark.parametrize("ended_by_agent", [True, False], ids=["done", "end"])
+def test_successful_summary_is_written_once(client, fake, ended_by_agent):
+    fake.reply = {"reply": "धन्यवाद।", "done": ended_by_agent}
+    call_id = start(client)["call_id"]
+    say(client, call_id)
+    summary = end(client, call_id)["summary"]
+    assert summary["who"] == "Ramesh"
+    assert end(client, call_id)["summary"] == summary
+    assert len(chats(fake, "You summarise")) == 1
+
+
+@pytest.mark.parametrize("reply", ["{bad", {"done": False}, {"reply": "  ", "done": True}],
+                         ids=["malformed", "missing", "blank"])
+def test_unusable_chat_reply_fails_the_turn(client, fake, reply):
+    fake.reply = reply
+    call_id = start(client)["call_id"]
+    r = say(client, call_id)
+    assert r.status_code == 502
+    assert r.json() == {"detail": "Sarvam API call failed"}
+    assert len(get_call(client, call_id)["transcript"]) == 1
+
+
+def test_missing_reply_on_the_last_turn_says_goodbye(client, fake):
+    fake.language = "te-IN"
+    call_id = start(client)["call_id"]
+    for _ in range(3):
+        say(client, call_id)
+    fake.reply = {"done": True}
+    body = say(client, call_id).json()
+    assert body["reply_text"] == agent.GOODBYE["te-IN"]
+    assert body["done"] is True
+    assert get_call(client, call_id)["transcript"][-1]["text"] == agent.GOODBYE["te-IN"]
+
+
+@pytest.mark.parametrize("detected", ["fr-IN", None])
+def test_unknown_language_keeps_the_previous_one(client, fake, detected):
+    fake.language = "te-IN"
+    call_id = start(client)["call_id"]
+    say(client, call_id)
+    fake.language = detected
+    body = say(client, call_id).json()
+    assert body["caller_text"] == fake.transcript
+    assert body["language"] == "te-IN"
+    assert base64.b64decode(body["reply_audio_b64"]).decode().startswith("te-IN:")
+    assert get_call(client, call_id)["language"] == "te-IN"
+
+
+@pytest.mark.parametrize("garbage", [
+    b"{not json \xff",
+    b'[{"call_id": "kept"}, {"no_id": 1}]',
+    b"[1]",
+], ids=["not-json", "missing-id", "not-a-call"])
+def test_corrupt_calls_file_is_set_aside(fake, tmp_path, garbage):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "calls.json").write_bytes(garbage)
+    client = TestClient(create_app(data_dir=data, web_dir=tmp_path / "web"))
+    assert client.get("/api/calls").json() == []
+    assert (data / "calls.json.corrupt").read_bytes() == garbage
+    assert not (data / "calls.json").exists()
+
+
+def test_oversized_audio_is_413(client, fake):
+    call_id = start(client)["call_id"]
+    audio = WAV.ljust(app_module.MAX_AUDIO_BYTES + 1, b"\0")
+    r = say(client, call_id, audio)
+    assert r.status_code == 413
+    assert r.json() == {"detail": "Audio too large"}
+    assert fake.count("/speech-to-text") == 0
+    assert say(client, call_id, audio[:-1]).status_code == 200
+
+
+def test_stt_server_error_is_not_retried(client, fake, monkeypatch):
+    monkeypatch.setattr(sarvam, "_to_wav", lambda audio: WAV)
+    fake.stt_statuses = [500]
+    call_id = start(client)["call_id"]
+    assert say(client, call_id, WEBM).status_code == 502
+    assert fake.count("/speech-to-text") == 1
+
+
+def test_rejected_upload_that_cannot_be_converted_is_502(client, fake, monkeypatch):
+    monkeypatch.setattr(sarvam, "_to_wav", lambda audio: None)
+    fake.stt_statuses = [400]
+    call_id = start(client)["call_id"]
+    r = say(client, call_id, WEBM)
+    assert r.status_code == 502
+    assert r.json() == {"detail": "Sarvam API call failed"}
+    assert fake.count("/speech-to-text") == 1
+
+
+@pytest.fixture
+def env_file(monkeypatch, tmp_path):
+    """No key in the environment, and a .env of our own in place of the repo's."""
+    monkeypatch.delenv("SARVAM_API_KEY")
+    monkeypatch.setattr(sarvam, "ROOT", tmp_path)
+    return tmp_path / ".env"
+
+
+def test_api_key_is_read_from_dot_env(client, fake, env_file):
+    env_file.write_text('# local\nOTHER=1\nSARVAM_API_KEY="test-key"\n', encoding="utf-8-sig")
+    start(client)  # the fake checks the key it was sent
+    assert fake.count("/text-to-speech") == 1
+
+
+@pytest.mark.parametrize("content", [None, "SARVAM_API_KEY=\n", "OTHER=secret-value\n"],
+                         ids=["no-file", "empty", "other-keys"])
+def test_missing_api_key_is_502_without_leaking(client, fake, env_file, content):
+    if content is not None:
+        env_file.write_text(content, encoding="utf-8")
+    r = client.post("/api/calls")
+    assert r.status_code == 502
+    assert r.json() == {"detail": "Sarvam API call failed"}
+    assert fake.requests == []
+
+
+@pytest.mark.parametrize("audio, expected", [
+    (b"\0\0\0\x18ftypmp42", ("turn.mp4", "audio/mp4")),
+    (b"OggS\0\x02rest", ("turn.ogg", "audio/ogg")),
+    (b"who knows", ("turn.wav", "audio/wav")),
+], ids=["mp4", "ogg", "unknown"])
+def test_audio_type_is_sniffed(audio, expected):
+    assert sarvam._audio_type(audio) == expected
+
+
+@pytest.mark.parametrize("answer", [{}, {"translated_text": "  "}, {"translated_text": None}],
+                         ids=["missing", "blank", "null"])
+def test_unusable_translation_keeps_the_message_queued(client, fake, answer):
+    fake.translation = answer
+    call_id = start(client)["call_id"]
+    send(client, call_id, "Call later")
+    assert say(client, call_id).json()["reply_text"] == fake.reply["reply"]
+    assert pending(client, call_id) == ["Call later"]
+
+
+@pytest.mark.parametrize("heard", ["hello", ""], ids=["speech", "silence"])
+def test_owner_message_that_cannot_be_spoken_does_not_block_the_call(client, fake, heard):
+    fake.transcript = heard
+    fake.unspeakable = "Call later"
+    call_id = start(client)["call_id"]
+    send(client, call_id, "Call later")
+    usual = fake.reply["reply"] if heard else agent.REPEAT["hi-IN"]
+
+    for _ in range(2):
+        r = say(client, call_id)
+        assert r.status_code == 200
+        assert r.json()["reply_text"] == usual
+        assert base64.b64decode(r.json()["reply_audio_b64"]).decode() == f"hi-IN:{usual}"
+    assert pending(client, call_id) == ["Call later"]
+    assert "owner" not in [line["role"] for line in get_call(client, call_id)["transcript"]]
+
+
+def test_store_refuses_to_write_invalid_json(tmp_path):
+    store = Store(tmp_path / "data")
+    store.save({"call_id": "a", "score": 1})
+    before = store.path.read_bytes()
+
+    with pytest.raises(ValueError):
+        store.save({"call_id": "a", "score": NAN})
+    assert store.path.read_bytes() == before
+    assert store.get("a") == {"call_id": "a", "score": 1}
+
+    store.save({"call_id": "b", "score": 2})  # the bad value must not linger in memory
+    assert [call["call_id"] for call in store.list()] == ["b", "a"]
+
+
+def test_store_repairs_a_file_that_already_holds_nan(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "calls.json").write_text('[{"call_id": "a", "scores": [NaN, Infinity, -Infinity, 1]}]', encoding="utf-8")
+
+    store = Store(data)
+    assert store.get("a") == {"call_id": "a", "scores": [None, None, None, 1]}
+    store.save({"call_id": "b"})
+    assert [call["call_id"] for call in store.list()] == ["b", "a"]
+
+
+@pytest.mark.parametrize("prism_status", [200, 500])
+def test_live_call_with_null_risk_scores_takes_another_turn(fake, tmp_path, prism_status):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "calls.json").write_text(
+        '[{"call_id": "old", "status": "live", "language": "hi-IN", "transcript": [], "summary": null, '
+        '"live_risk": {"genuine": NaN, "spam": NaN, "scam": NaN, "reason": ""}}]', encoding="utf-8")
+    client = TestClient(create_app(data_dir=data, web_dir=tmp_path / "web"))
+    fake.prism_status = prism_status
+
+    assert say(client, "old").status_code == 200
+    expected = {**fake.risk, "reason": "no warning signs"} if prism_status == 200 else None
+    assert get_call(client, "old")["live_risk"] == expected
