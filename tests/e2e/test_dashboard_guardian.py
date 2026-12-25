@@ -63,6 +63,7 @@ class Backend:
         self.requests: list[dict] = []
         self.streams: list[queue.Queue] = []
         self.gone: set[str] = set()  # features that are routed but answer 404
+        self.forgotten: set[str] = set()  # features answering for a call the server no longer has
         self.failing: dict[str, int] = {}  # feature -> status to answer with
         self.delays: dict[str, float] = {}  # feature -> seconds before answering
         self.closing = threading.Event()
@@ -70,6 +71,8 @@ class Backend:
     def check(self, feature: str) -> None:
         if feature in self.gone:
             raise HTTPException(404, "Not Found")
+        if feature in self.forgotten:
+            raise HTTPException(404, "No such call")
         if feature in self.failing:
             raise HTTPException(self.failing[feature], "nope")
 
@@ -1031,3 +1034,173 @@ def test_an_alert_that_comes_back_opens_at_its_title(page, serve, comes_back):
 
     for selector in ("#alert-title", "#alert-close", "#hangup"):
         assert fully_shown(page, selector), f"{selector} is out of view"
+
+
+# ---------- a call the server forgot, which is not a missing endpoint ----------
+
+
+@pytest.mark.parametrize("feature", ["hangup", "retry", "briefing"])
+def test_a_forgotten_call_does_not_take_the_control_from_other_calls(page, serve, feature):
+    backend, base_url = serve()
+    backend.forgotten.add(feature)
+    if feature == "hangup":
+        backend.put(make_call(status="live", verdict=None))
+    else:
+        backend.put(make_call(verdict=None, summary_status="failed"))
+    open_dashboard(page, base_url)
+    if feature == "hangup":
+        control, said = page.locator("#hangup"), page.locator("#hangup-error")
+    else:
+        row = open_history(page)
+        control = row.locator(".retry" if feature == "retry" else ".listen")
+        said = page.locator("#toast" if feature == "retry" else "#history .briefing-status")
+
+    control.click()
+
+    expect(said).to_have_text("The server no longer has this call.")
+    expect(control).to_be_visible()
+    expect(page.locator("body")).not_to_have_class(f"no-{feature}")
+
+
+# ---------- nothing more is said once the call is being ended ----------
+
+
+def test_no_message_can_be_sent_after_asking_to_hang_up(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None, pending_owner_messages=[{"text": "Wait"}]))
+    open_dashboard(page, base_url)
+    takeover = page.locator("#live .takeover")
+
+    page.locator("#hangup").click()
+
+    expect(takeover).to_contain_text("Ending the call, so nothing more can be said.")
+    expect(takeover.locator(".waiting")).to_contain_text("Not said, the call is ending: Wait")
+    expect(takeover.locator("input")).to_have_attribute("readonly", "")
+    expect(takeover.locator(".queued")).to_have_count(0)
+    for button in takeover.locator("button").all():
+        expect(button).to_have_attribute("aria-disabled", "true")
+    takeover.locator(".quick-reply").first.click(force=True)
+    takeover.locator("input").press("Enter")
+    page.wait_for_timeout(500)
+    assert not backend.posts("/owner_message")
+
+
+def test_messages_can_be_sent_again_when_the_hang_up_fails(page, serve):
+    backend, base_url = serve()
+    backend.failing["hangup"] = 500
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+    takeover = page.locator("#live .takeover")
+
+    page.locator("#hangup").click()
+
+    expect(page.locator("#hangup-error")).to_be_visible()
+    expect(takeover.locator(".quick-reply").first).to_have_attribute("aria-disabled", "false")
+    expect(takeover.locator("input")).not_to_have_attribute("readonly", "")
+    expect(takeover.locator(".closing")).to_be_hidden()
+
+
+def test_a_hang_up_asked_for_elsewhere_also_stops_messages(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+
+    backend.push(make_call(status="live", verdict=None, hangup_requested=True))
+
+    expect(page.locator("#live .takeover .quick-reply").first).to_have_attribute("aria-disabled", "true")
+
+
+# ---------- no warning gets lost ----------
+
+
+def two_live_scams(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call("first", status="live", verdict=None))
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+    expect(page.locator("#hangup")).to_have_attribute("data-hangup", "first")
+    return backend
+
+
+def test_a_covered_live_warning_returns_when_the_newer_call_ends(page, serve):
+    backend = two_live_scams(page, serve)
+    backend.push(make_call("second", status="live", verdict=None))
+    expect(page.locator("#hangup")).to_have_attribute("data-hangup", "second")
+
+    backend.push(make_call("second"))
+
+    expect(page.locator("#hangup")).to_have_attribute("data-hangup", "first")
+    expect(page.locator("#alert")).to_be_visible()
+
+
+def test_dismissing_a_warning_shows_the_live_one_it_covered(page, serve):
+    backend = two_live_scams(page, serve)
+    backend.push(make_call("second", status="live", verdict=None))
+    expect(page.locator("#hangup")).to_have_attribute("data-hangup", "second")
+
+    page.locator("#alert-close").click()
+
+    expect(page.locator("#hangup")).to_have_attribute("data-hangup", "first")
+    expect(page.locator("#alert")).to_be_visible()
+
+
+def test_a_dismissed_warning_does_not_return(page, serve):
+    backend = two_live_scams(page, serve)
+    page.locator("#alert-close").click()
+    backend.push(make_call("second", status="live", verdict=None))
+    expect(page.locator("#hangup")).to_have_attribute("data-hangup", "second")
+
+    backend.push(make_call("second"))
+
+    expect(page.locator("#alert")).to_be_hidden()
+
+
+def test_a_scam_that_finished_under_a_live_warning_is_announced_after_it(page, serve):
+    backend = two_live_scams(page, serve)
+    backend.push(make_call("other"))
+    expect(page.locator("#fresh .summary-card")).to_be_visible()
+
+    backend.push(make_call("first", scam=0.1, verdict="genuine"))
+
+    expect(page.locator("#alert-title")).to_have_text("Scam call detected")
+    expect(page.locator("#alert-body")).to_have_text("A fake bank call.")
+
+
+# ---------- the remaining paths ----------
+
+
+def test_dismissing_without_a_hang_up_button_moves_to_the_live_card(page, serve):
+    backend, base_url = serve(features=("events",))
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+
+    page.locator("#alert-close").click()
+
+    expect(page.locator("#live .live-card")).to_be_focused()
+
+
+def test_hanging_up_a_call_that_just_ended_says_so(page, serve):
+    backend, base_url = serve()
+    backend.failing["hangup"] = 409
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+
+    page.locator("#hangup").click()
+
+    expect(page.locator("#hangup-error")).to_have_text("The call has already ended.")
+
+
+def test_a_scam_alert_also_sends_a_notification_when_allowed(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    page.add_init_script("""
+        window.sent = [];
+        window.Notification = class { constructor(title, options) { window.sent.push([title, options.tag]); } };
+        window.Notification.permission = 'granted';
+    """)
+
+    open_dashboard(page, base_url)
+
+    expect(page.locator("#alert")).to_be_visible()
+    assert page.evaluate("window.sent") == [["Haan Ji: likely scam call in progress", "c1"]]

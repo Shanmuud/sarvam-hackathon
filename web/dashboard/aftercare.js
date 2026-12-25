@@ -67,9 +67,12 @@ function createBriefing(callId) {
     } catch (error) {
       console.warn('Could not get the briefing:', error.message);
       if (hideIfMissing(error, 'briefing')) return;
-      status.textContent = error.status === 409
-        ? 'The summary is not ready yet. Try again in a moment.'
-        : 'Could not get the briefing. Please try again.';
+      if (forgotten(error)) status.textContent = FORGOTTEN;
+      else {
+        status.textContent = error.status === 409
+          ? 'The summary is not ready yet. Try again in a moment.'
+          : 'Could not get the briefing. Please try again.';
+      }
     } finally {
       busy = false;
       listen.removeAttribute('aria-disabled');

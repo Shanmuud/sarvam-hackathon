@@ -195,6 +195,7 @@ function confidenceBar(summary, verdict) {
 // When each unfinished summary was first seen, and which have waited too long.
 const pendingSince = new Map();
 const overdue = new Set();
+const FORGOTTEN = 'The server no longer has this call.';
 const retrying = new Set();
 
 // ready, pending, late, failed or empty. A server without summary_status only gives the summary.
@@ -231,7 +232,7 @@ async function retrySummary(call) {
     upsert(next);
   } catch (error) {
     console.warn('Could not retry the summary:', error.message);
-    if (!hideIfMissing(error, 'retry')) toast('Could not retry. Please try again');
+    if (!hideIfMissing(error, 'retry')) toast(forgotten(error) ? FORGOTTEN : 'Could not retry. Please try again');
   } finally {
     retrying.delete(id);
     paint();
@@ -401,18 +402,38 @@ function createTakeover(callId, onSent) {
   const failure = el('p', 'send-error');
   failure.setAttribute('role', 'alert');
   failure.hidden = true;
+  const closing = el('p', 'closing', 'Ending the call, so nothing more can be said.');
+  closing.setAttribute('role', 'status');
 
   const buttons = [submit];
   let sending = false;
 
-  // aria-disabled rather than disabled, so the pressed button keeps keyboard focus.
+  let queued = [];
+
+  // The server says nothing more once a hang up is asked for, so nothing more is offered.
+  // aria-disabled and readOnly rather than disabled, so keyboard focus stays where it was.
+  function paint() {
+    const ending = hangupRequested.has(callId);
+    closing.hidden = !ending;
+    input.readOnly = ending;
+    buttons.forEach((button) => button.setAttribute('aria-disabled', String(sending || ending)));
+    for (const { chip, text } of replies) {
+      chip.classList.toggle('queued', !ending && queued.some((message) => message.text === text));
+    }
+    const lead = ending ? 'Not said, the call is ending' : 'Waiting to tell the caller';
+    const lines = queued.map(({ text }) => `${lead}: ${text}`);
+    if (lines.join('\n') !== [...waiting.children].map((line) => line.textContent).join('\n')) {
+      waiting.replaceChildren(...lines.map((line) => el('p', '', line)));
+    }
+  }
+
   function setSending(on) {
     sending = on;
-    buttons.forEach((button) => button.setAttribute('aria-disabled', String(on)));
+    paint();
   }
 
   async function send(text) {
-    if (sending || !text) return false;
+    if (sending || !text || hangupRequested.has(callId)) return false;
     setSending(true);
     failure.hidden = true;
     try {
@@ -446,17 +467,13 @@ function createTakeover(callId, onSent) {
     if (await send(text) && input.value.trim() === text) input.value = '';
   });
 
-  box.append(label, chips, form, failure, waiting);
+  box.append(label, chips, form, closing, failure, waiting);
+  box.dataset.takeover = callId;
+  box.paint = paint;
 
-  let seen;
   function update(pending = []) {
-    const next = JSON.stringify(pending);
-    if (seen === next) return;
-    seen = next;
-    waiting.replaceChildren(...pending.map(({ text }) => el('p', '', `Waiting to tell the caller: ${text}`)));
-    for (const { chip, text } of replies) {
-      chip.classList.toggle('queued', pending.some((message) => message.text === text));
-    }
+    queued = pending;
+    paint();
   }
 
   return { el: box, update };
@@ -484,6 +501,7 @@ function paintHangupError(node) {
 function paintHangups() {
   document.querySelectorAll('[data-hangup]').forEach(paintHangup);
   document.querySelectorAll('[data-hangup-error]').forEach(paintHangupError);
+  document.querySelectorAll('[data-takeover]').forEach((box) => box.paint());
 }
 
 async function warnAndHangUp(id) {
@@ -497,10 +515,10 @@ async function warnAndHangUp(id) {
     console.warn('Could not hang up:', error.message);
     hangupRequested.delete(id);
     if (!hideIfMissing(error, 'hangup')) {
-      hangupErrors.set(id, error.status === 409
+      hangupErrors.set(id, forgotten(error) ? FORGOTTEN : error.status === 409
         ? 'The call has already ended.' : 'Could not hang up. Please try again.');
       // A dismissed banner comes back, so nobody thinks the call was ended. Not once it has.
-      const goingOn = error.status !== 409 && calls.get(id)?.status === 'live';
+      const goingOn = error.status !== 409 && !forgotten(error) && calls.get(id)?.status === 'live';
       if (goingOn && alertLive && alertCallId === id && $('alert').hidden) openAlert();
     }
     paintHangups();
@@ -760,6 +778,8 @@ function checkForScams(calls) {
 }
 
 let alertLive = false;
+const dismissed = new Set();
+const heldBack = []; // scams that finished while a live warning was up
 
 // The box keeps its scroll position while hidden, so each opening starts at the title again.
 function openAlert() {
@@ -768,8 +788,11 @@ function openAlert() {
 }
 
 function raiseAlert(call) {
-  // A finished call never replaces a live warning, which holds the hang up button.
-  if (call.status !== 'live' && alertLive && !$('alert').hidden) return;
+  // A finished call never replaces a live warning, which holds the hang up button. It waits.
+  if (call.status !== 'live' && alertLive && !$('alert').hidden) {
+    heldBack.push(call);
+    return;
+  }
   alertCallId = call.call_id;
   alertLive = call.status === 'live';
   const reason = capitalise((call.live_risk?.reason || 'suspicious caller').trim().replace(/[.!]+$/, ''));
@@ -797,7 +820,18 @@ function raiseAlert(call) {
 // A "call in progress" warning goes away with the call.
 function updateAlert(list) {
   if (!alertLive || $('alert').hidden) return;
-  if (!list.some((call) => call.call_id === alertCallId && call.status === 'live')) $('alert').hidden = true;
+  if (list.some((call) => call.call_id === alertCallId && call.status === 'live')) return;
+  $('alert').hidden = true;
+  nextAlert();
+}
+
+// When a warning closes: a live scam it covered comes first, then one that finished meanwhile.
+function nextAlert() {
+  const covered = [...calls.values()].find(
+    (call) => call.status === 'live' && isScam(call) && !dismissed.has(call.call_id),
+  );
+  const next = covered || heldBack.shift();
+  if (next) raiseAlert(next);
 }
 
 // How much of the top the banner covers, so scrolling and focus stop below it.
@@ -807,10 +841,12 @@ function measureAlert() {
 new ResizeObserver(measureAlert).observe($('alert'));
 
 $('alert-close').addEventListener('click', () => {
-  $('alert').hidden = true;
-  // The keyboard moves on to the same button on the live card.
   const card = alertLive ? liveViews.get(alertCallId)?.el : null;
-  if (!card) return;
+  dismissed.add(alertCallId);
+  $('alert').hidden = true;
+  nextAlert();
+  // With no other warning, the keyboard moves on to the same button on the live card.
+  if (!card || !$('alert').hidden) return;
   const button = card.querySelector('[data-hangup]');
   button.focus();
   if (document.activeElement !== button) card.focus();
@@ -819,9 +855,13 @@ $('hangup').addEventListener('click', () => warnAndHangUp(alertCallId));
 
 $('alert-view').addEventListener('click', () => {
   // A live warning stays up, because it holds the hang up button.
-  if (!alertLive) $('alert').hidden = true;
+  const id = alertCallId;
+  if (!alertLive) {
+    $('alert').hidden = true;
+    nextAlert();
+  }
   measureAlert();
-  const view = freshViews.get(alertCallId) || liveViews.get(alertCallId) || historyViews.get(alertCallId);
+  const view = freshViews.get(id) || liveViews.get(id) || historyViews.get(id);
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   view?.el.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
 });
@@ -864,7 +904,8 @@ async function api(path, { method = 'GET', body, timeout = 5000 } = {}) {
     signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) {
-    throw Object.assign(new Error(`${method} ${path} returned ${response.status}`), { status: response.status });
+    const { detail } = await response.json().catch(() => ({}));
+    throw Object.assign(new Error(`${method} ${path} returned ${response.status}`), { status: response.status, detail });
   }
   return response.json();
 }
@@ -893,9 +934,12 @@ const FEATURE_PATHS = {
 // A missing feature puts a class on <body> that hides its controls.
 const markMissing = (feature) => document.body.classList.add(`no-${feature}`);
 
+// The server's answer for a call it no longer has, for example after its data is reset.
+const forgotten = (error) => error.status === 404 && error.detail === 'No such call';
+
 // An older server answers 404, or 405 when the page files catch the path.
 function hideIfMissing(error, feature) {
-  const missing = error.status === 404 || error.status === 405;
+  const missing = (error.status === 404 && !forgotten(error)) || error.status === 405;
   if (missing) markMissing(feature);
   return missing;
 }

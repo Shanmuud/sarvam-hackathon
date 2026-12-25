@@ -322,6 +322,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .say input { flex: 1; min-width: 0; min-height: var(--touch); padding: 0 14px; border: 1px solid var(--muted); border-radius: 12px; font: inherit; font-size: var(--text-l); color: inherit; }
 .btn-send { min-width: 72px; min-height: var(--touch); border: 0; border-radius: 12px; background: var(--brand-dark); color: var(--card); font-weight: 700; }
 [aria-disabled="true"] { opacity: .55; cursor: progress; }
+.closing { margin-top: var(--space-2); font-size: var(--text-s); font-weight: 700; }
+.takeover input[readonly] { opacity: .55; }
 .send-error { margin-top: var(--space-2); color: var(--scam); font-size: var(--text-s); font-weight: 700; }
 .send-error::before { content: "⚠ "; }
 .waiting p { margin-top: 8px; color: var(--muted); font-size: var(--text-s); overflow-wrap: anywhere; }
