@@ -728,6 +728,17 @@ function setStatus(state, label) {
   if (node.textContent !== label) node.textContent = label;
 }
 
+/* ---------- safety footer ---------- */
+
+// With very large text on a small screen the pinned line would hide the page, so it scrolls with it.
+function fitSafetyLine() {
+  const footer = document.querySelector('.safety');
+  footer.classList.toggle('in-flow', footer.offsetHeight > window.innerHeight / 4);
+}
+
+new ResizeObserver(fitSafetyLine).observe(document.querySelector('.safety'));
+window.addEventListener('resize', fitSafetyLine);
+
 /* ---------- scam alerts ---------- */
 
 let knownScams = null;

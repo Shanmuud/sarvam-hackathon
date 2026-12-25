@@ -13,21 +13,18 @@
 </head>
 <body>
   <div id="alert" class="alert" role="alert" hidden>
+    <!-- One scrolling box, most urgent first: what is happening, hang up, then why. -->
     <div class="alert-inner">
-      <div class="alert-head">
-        <span class="alert-icon" aria-hidden="true">!</span>
-        <button id="alert-close" class="alert-close" type="button" aria-label="Dismiss alert">×</button>
-        <div class="alert-text">
-          <strong id="alert-title">Scam call detected</strong>
-          <span id="alert-body"></span>
-        </div>
-      </div>
+      <span class="alert-icon" aria-hidden="true">!</span>
+      <strong id="alert-title">Scam call detected</strong>
+      <button id="alert-close" class="alert-close" type="button" aria-label="Dismiss alert">×</button>
       <div class="alert-actions">
         <button id="hangup" class="alert-hangup hangup-control" type="button" aria-describedby="hangup-note">Warn &amp; hang up</button>
         <button id="alert-view" class="alert-view" type="button">View</button>
-        <p id="hangup-note" class="hangup-control">Haan Ji will warn the caller and end the call</p>
-        <p id="hangup-error" class="hangup-control" hidden></p>
       </div>
+      <p id="hangup-error" class="hangup-control" hidden></p>
+      <span id="alert-body"></span>
+      <p id="hangup-note" class="hangup-control">Haan Ji will warn the caller and end the call</p>
     </div>
   </div>
 

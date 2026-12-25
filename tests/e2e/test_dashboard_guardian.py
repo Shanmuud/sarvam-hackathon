@@ -438,7 +438,7 @@ def test_the_scam_warning_is_not_cut_off_on_a_phone(page, serve):
     body = page.locator("#alert-body")
     expect(body).to_contain_text("Do not share any codes or money.")
     assert body.evaluate("node => node.scrollHeight <= node.clientHeight + 1")
-    assert page.locator(".alert-head").evaluate("node => node.scrollHeight <= node.clientHeight + 1")
+    assert page.locator(".alert-inner").evaluate("node => node.scrollHeight <= node.clientHeight + 1")
     for button in ("#hangup", "#alert-view", "#alert-close"):
         assert height_of(page.locator(button)) >= 48
 
@@ -539,31 +539,55 @@ def test_a_failure_that_arrives_after_the_call_ended_raises_no_alert(page, serve
     expect(page.locator("#alert")).to_be_hidden()
 
 
-def test_hang_up_stays_in_view_with_text_twice_the_size(page, serve):
+def fully_shown(page, selector) -> bool:
+    """Every pixel of it is on screen now: no scrolling box around it cuts any of it off."""
+    return page.locator(selector).evaluate("""node => {
+        const box = node.getBoundingClientRect();
+        let top = 0, left = 0, right = window.innerWidth, bottom = window.innerHeight;
+        for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+            if (getComputedStyle(parent).overflow === "visible" || parent === document.body
+                    || parent === document.documentElement) continue;
+            const frame = parent.getBoundingClientRect();
+            top = Math.max(top, frame.top);
+            left = Math.max(left, frame.left);
+            right = Math.min(right, frame.right);
+            bottom = Math.min(bottom, frame.bottom);
+        }
+        return box.height > 0 && box.top >= top - 1 && box.bottom <= bottom + 1
+            && box.left >= left - 1 && box.right <= right + 1;
+    }""")
+
+
+@pytest.mark.parametrize("width, height", [
+    (320, 568), (360, 640), (375, 667), (568, 320), (620, 700), (667, 375), (844, 390)])
+def test_the_alert_stays_usable_with_text_twice_the_size(page, serve, width, height):
     backend, base_url = serve()
+    backend.failing["hangup"] = 500
     backend.put(make_call(status="live", verdict=None))
-    page.set_viewport_size(SMALL_PHONE)
+    page.set_viewport_size({"width": width, "height": height})
     open_dashboard(page, base_url)
     expect(page.locator("#alert")).to_be_visible()
-
     page.add_style_tag(content="html { font-size: 200% }")
     page.wait_for_timeout(500)
 
-    alert = page.locator("#alert").bounding_box()
-    button = page.locator("#hangup").bounding_box()
-    assert button["y"] >= alert["y"] and button["y"] + button["height"] <= alert["y"] + alert["height"] + 1
-    assert alert["height"] <= SMALL_PHONE["height"] * 0.6 + 1
-    assert page.locator(".alert-text").bounding_box()["width"] >= 300, "the words need the full width"
-    words = page.locator(".alert-head").bounding_box()
-    title = page.locator("#alert-title").bounding_box()
-    assert title["y"] >= words["y"] and title["y"] + title["height"] <= words["y"] + words["height"], (
-        "the warning's title must be readable without scrolling")
-    assert height_of(page.locator("#hangup")) <= 100, "one or two lines, not a column of words"
-    close = page.locator("#alert-close").bounding_box()
-    assert close["y"] + close["height"] <= words["y"] + words["height"], "dismiss must be in view too"
-    body = page.locator("#alert-body").bounding_box()
-    assert body["y"] + 24 <= words["y"] + words["height"], "the advice starts in view, so it reads as scrollable"
-    assert height_of(page.locator("#alert-close")) == 48
+    def check(state):
+        for selector in ("#alert-title", "#alert-close", "#hangup"):
+            assert fully_shown(page, selector), f"{selector} is out of view {state}"
+        assert height_of(page.locator("#hangup")) <= 120, "one or two lines, not a column of words"
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+    check("before hanging up")
+    page.locator("#hangup").click()
+    expect(page.locator("#hangup-error")).to_be_visible()
+    page.locator(".alert-inner").evaluate("node => node.scrollTop = 0")
+    check("after a failed hang up")
+
+    # the rest is one scroll away, never squeezed to nothing
+    for selector in ("#alert-body", "#hangup-note", "#hangup-error"):
+        page.locator(selector).scroll_into_view_if_needed()
+        assert height_of(page.locator(selector)) >= 20
+    assert page.locator("#hangup").bounding_box()["x"] == pytest.approx(
+        page.locator("#hangup-note").bounding_box()["x"], abs=1), "buttons line up with the words"
 
 
 def test_the_card_keeps_hang_up_when_the_score_dips(page, serve):
@@ -967,3 +991,16 @@ def test_the_meter_is_still_with_reduced_motion_and_targets_are_large(page, serv
     for selector in (".btn", ".btn-block", ".listen", ".lang", ".evidence a", ".evidence button"):
         assert height_of(item.locator(selector).first) >= 48
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_the_safety_line_stops_sticking_when_it_would_cover_the_page(page, serve):
+    _, base_url = serve()
+    page.set_viewport_size({"width": 320, "height": 568})
+    open_dashboard(page, base_url)
+    footer = page.locator(".safety")
+    expect(footer).to_have_css("position", "sticky")
+
+    page.add_style_tag(content="html { font-size: 200% }")
+
+    expect(footer).to_have_css("position", "static")
+    expect(footer).to_contain_text(SAFETY_LINE)
