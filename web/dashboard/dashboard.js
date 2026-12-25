@@ -465,7 +465,9 @@ function createTakeover(callId, onSent) {
 /* ---------- hang up ---------- */
 
 // The banner and the live card each have a button, so dismissing the banner does not lose it.
+// Both show the same state for a call: asked for or not, and the last error.
 const hangupRequested = new Set();
+const hangupErrors = new Map();
 
 function paintHangup(button) {
   const asked = hangupRequested.has(button.dataset.hangup);
@@ -473,24 +475,34 @@ function paintHangup(button) {
   button.setAttribute('aria-disabled', String(asked));
 }
 
-const paintHangups = () => document.querySelectorAll('[data-hangup]').forEach(paintHangup);
+function paintHangupError(node) {
+  const message = hangupErrors.get(node.dataset.hangupError) || '';
+  if (node.textContent !== message) node.textContent = message;
+  node.hidden = !message;
+}
 
-// An error is written into `failure`, beside the button that was pressed.
-async function warnAndHangUp(id, failure) {
+function paintHangups() {
+  document.querySelectorAll('[data-hangup]').forEach(paintHangup);
+  document.querySelectorAll('[data-hangup-error]').forEach(paintHangupError);
+}
+
+async function warnAndHangUp(id) {
   if (!id || hangupRequested.has(id)) return;
   hangupRequested.add(id);
-  failure.hidden = true;
+  hangupErrors.delete(id);
   paintHangups();
   try {
     upsert(await source.hangup(id));
   } catch (error) {
     console.warn('Could not hang up:', error.message);
     hangupRequested.delete(id);
+    if (!hideIfMissing(error, 'hangup')) {
+      hangupErrors.set(id, error.status === 409
+        ? 'The call has already ended.' : 'Could not hang up. Please try again.');
+      // A dismissed banner comes back: nobody should think the call was ended.
+      if (alertLive && alertCallId === id) $('alert').hidden = false;
+    }
     paintHangups();
-    if (hideIfMissing(error, 'hangup')) return;
-    failure.textContent = error.status === 409
-      ? 'The call has already ended.' : 'Could not hang up. Please try again.';
-    failure.hidden = false;
   }
 }
 
@@ -504,14 +516,18 @@ function createHangup(callId) {
   button.setAttribute('aria-describedby', note.id);
   const failure = el('p', 'hangup-failure');
   failure.setAttribute('role', 'alert');
-  failure.hidden = true;
+  failure.dataset.hangupError = callId;
   box.append(button, note, failure);
   box.hidden = true;
-  button.addEventListener('click', () => warnAndHangUp(callId, failure));
+  button.addEventListener('click', () => warnAndHangUp(callId));
 
+  // Once offered it stays until the call ends, even if the score dips.
+  let offered = false;
   function update(risk) {
-    box.hidden = !(risk?.scam >= RISK_ALERT || hangupRequested.has(callId));
+    offered ||= risk?.scam >= RISK_ALERT || hangupRequested.has(callId);
+    box.hidden = !offered;
     paintHangup(button);
+    paintHangupError(failure);
   }
 
   return { el: box, update };
@@ -689,6 +705,8 @@ function render(calls) {
   const fresh = ended.filter((c) => !alreadyEnded.has(c.call_id));
   const past = ended.filter((c) => alreadyEnded.has(c.call_id));
 
+  // The server remembers a hang up that was asked for, also across a reload.
+  for (const call of live) if (call.hangup_requested) hangupRequested.add(call.call_id);
   syncList($('live'), liveViews, live, liveCard);
   syncList($('fresh'), freshViews, fresh, freshCard);
   syncList($('history'), historyViews, past, historyItem);
@@ -700,6 +718,7 @@ function render(calls) {
 
   updateAlert(calls);
   checkForScams(calls);
+  paintHangups();
 }
 
 function setStatus(state, label) {
@@ -743,9 +762,9 @@ function raiseAlert(call) {
   $('alert-body').textContent = message;
   $('hangup').hidden = !alertLive;
   $('hangup-note').hidden = !alertLive;
-  $('hangup-error').hidden = true;
   $('hangup').dataset.hangup = call.call_id;
-  paintHangup($('hangup'));
+  $('hangup-error').dataset.hangupError = call.call_id;
+  paintHangups();
   $('alert').hidden = false;
 
   if ('Notification' in window && Notification.permission === 'granted') {
@@ -778,7 +797,7 @@ $('alert-close').addEventListener('click', () => {
   button.focus();
   if (document.activeElement !== button) card.focus();
 });
-$('hangup').addEventListener('click', () => warnAndHangUp(alertCallId, $('hangup-error')));
+$('hangup').addEventListener('click', () => warnAndHangUp(alertCallId));
 
 $('alert-view').addEventListener('click', () => {
   // A live warning stays up, because it holds the hang up button.

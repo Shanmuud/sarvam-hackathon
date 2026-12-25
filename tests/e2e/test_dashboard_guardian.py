@@ -136,6 +136,7 @@ def build_app(backend: Backend, data_dir, features) -> FastAPI:
     if "hangup" in features:
         @app.post("/api/calls/{call_id}/hangup")
         def hangup(call_id: str):
+            time.sleep(backend.delays.get("hangup", 0))
             backend.check("hangup")
             return backend.find(call_id)
 
@@ -487,16 +488,58 @@ def test_both_hang_up_buttons_share_one_request(page, serve):
     assert len(backend.posts("/hangup")) == 1
 
 
-def test_a_hang_up_error_shows_beside_the_button_that_was_pressed(page, serve):
+def test_a_hang_up_error_shows_at_both_buttons_and_a_retry_clears_both(page, serve):
     backend, base_url = serve()
     backend.failing["hangup"] = 500
     backend.put(make_call(status="live", verdict=None))
     open_dashboard(page, base_url)
+    errors = (page.locator("#hangup-error"), page.locator("#live .hangup-failure"))
 
+    page.locator("#hangup").click()
+    for error in errors:
+        expect(error).to_contain_text("Could not hang up")
+
+    backend.failing.clear()
     page.locator("#live .live-hangup button").click()
+    for error in errors:
+        expect(error).to_be_hidden()
 
-    expect(page.locator("#live .live-hangup")).to_contain_text("Could not hang up")
-    expect(page.locator("#hangup-error")).to_be_hidden()
+
+def test_a_failure_after_the_alert_was_dismissed_is_not_silent(page, serve):
+    backend, base_url = serve()
+    backend.failing["hangup"] = 500
+    backend.delays["hangup"] = 1.0
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+
+    page.locator("#hangup").click()
+    page.locator("#alert-close").click()
+
+    expect(page.locator("#live .hangup-failure")).to_contain_text("Could not hang up")
+    expect(page.locator("#alert")).to_be_visible()
+    expect(page.locator("#hangup-error")).to_contain_text("Could not hang up")
+
+
+def test_the_card_keeps_hang_up_when_the_score_dips(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+    page.locator("#alert-close").click()
+
+    backend.push(make_call(status="live", verdict=None, scam=0.5))
+
+    expect(page.locator("#live .risk")).to_contain_text("50%")
+    expect(page.locator("#live .live-hangup button")).to_be_visible()
+
+
+def test_a_hang_up_already_asked_for_is_shown_after_a_reload(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None, hangup_requested=True))
+    open_dashboard(page, base_url)
+
+    for button in (page.locator("#hangup"), page.locator("#live .live-hangup button")):
+        expect(button).to_have_text("Ending the call…")
+        expect(button).to_have_attribute("aria-disabled", "true")
 
 
 def test_the_focus_ring_shows_on_the_red_alert(page, serve):
@@ -525,6 +568,23 @@ def test_view_shows_the_top_of_the_live_card_below_the_alert(page, serve):
     assert page.locator("#live .live-head").bounding_box()["y"] >= alert["y"] + alert["height"]
 
 
+def test_tabbing_through_the_alert_does_not_move_the_page(page, serve):
+    backend, base_url = serve()
+    for number in range(12):
+        backend.put(make_call(f"c{number}"))
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+    expect(page.locator("#alert")).to_be_visible()
+    page.wait_for_timeout(500)  # the banner slides in first
+    page.evaluate("scrollTo(0, 600)")
+
+    page.locator("#alert-close").evaluate("node => node.focus()")
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(300)
+
+    assert page.evaluate("scrollY") == 600
+
+
 def test_history_stays_readable_with_text_twice_the_size(page, serve):
     backend, base_url = serve()
     backend.put(make_call(verdict="genuine", scam=0.05))
@@ -540,15 +600,23 @@ def test_history_stays_readable_with_text_twice_the_size(page, serve):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
-def test_a_small_row_stays_on_one_line_at_normal_size(page, serve):
+@pytest.mark.parametrize("width, stacked", [(360, True), (375, True), (860, True), (1920, False)])
+def test_every_history_row_is_laid_out_the_same_way(page, serve, width, stacked):
     backend, base_url = serve()
-    backend.put(make_call(verdict="genuine", scam=0.05))
-    page.set_viewport_size(SMALL_PHONE)
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    backend.put(make_call("old", started_at="2026-03-02T09:30:00.000Z"))  # shows a date and a time
+    backend.put(make_call("today", started_at=now))  # shows only a time
+    page.set_viewport_size({"width": width, "height": 800})
     open_dashboard(page, base_url)
 
-    row = page.locator("#history .row")
+    rows = page.locator("#history .row")
+    expect(rows).to_have_count(2)
 
-    assert row.locator(".row-when").bounding_box()["x"] > row.locator(".row-text").bounding_box()["x"] + 100
+    assert height_of(rows.nth(0)) == height_of(rows.nth(1))
+    for row in (rows.nth(0), rows.nth(1)):
+        text = row.locator(".row-text").bounding_box()
+        below = row.locator(".row-side").bounding_box()["y"] >= text["y"] + text["height"]
+        assert below == stacked
 
 
 def test_without_the_token_it_does_not_claim_there_were_no_calls(page, serve):

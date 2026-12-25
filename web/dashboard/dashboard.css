@@ -35,8 +35,7 @@
 
 * { box-sizing: border-box; }
 
-/* Scrolling and keyboard focus stop clear of the banner above and the safety footer below. */
-html { scroll-padding: var(--alert-height, 0px) 0 5rem; }
+html { scroll-padding-bottom: 5rem; } /* keyboard focus never ends up under the safety footer */
 
 [hidden] { display: none !important; }
 
@@ -210,7 +209,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
   text-transform: uppercase;
 }
 
-.card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); scroll-margin-top: var(--space-3); }
+.card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); }
+/* Scrolling and keyboard focus stop below the banner. Not on the banner itself, which cannot move. */
+.layout :is(.card, button, input, a, summary, [tabindex]) { scroll-margin-top: calc(var(--alert-height, 0px) + var(--space-3)); }
 
 .stack, .history, #live { display: flex; flex-direction: column; gap: 12px; }
 #live:empty { display: none; }
@@ -423,6 +424,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* ---------- history ---------- */
 
+.history { container-type: inline-size; }
 .history-item { overflow: hidden; }
 
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; width: 100%; padding: 14px; border: 0; background: none; text-align: left; }
@@ -433,6 +435,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .row-who { font-weight: 700; }
 .row-line { color: var(--muted); font-size: var(--text-s); }
 .row-side { flex: none; margin-left: auto; align-items: flex-end; color: var(--muted); font-size: var(--text-xs); }
+/* In a narrow list, or with large text, every row puts its date and language underneath. */
+@container (max-width: 26rem) {
+  .row-side { flex-basis: 100%; flex-direction: row; justify-content: flex-end; gap: var(--space-2); }
+}
 
 .panel { padding: 14px; border-top: 1px solid var(--line); }
 .panel-title { margin: 18px 0 8px; color: var(--muted); font-size: var(--text-xs); letter-spacing: .08em; text-transform: uppercase; }
