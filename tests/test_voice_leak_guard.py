@@ -48,7 +48,9 @@ def test_clean_repo_passes(repo):
     assert code == 0, out
 
 
-@pytest.mark.parametrize("needle", [FAKE_MODEL, FAKE_DOCS, BANNED, FAKE_MODEL.upper()])
+@pytest.mark.parametrize(
+    "needle", [FAKE_MODEL, FAKE_DOCS, BANNED, FAKE_MODEL.upper()], ids=["model", "docs", "literal", "any-case"]
+)
 def test_planted_value_fails_naming_the_file_and_not_the_value(repo, needle):
     plant(repo, "planted.md", f"intro\nuse {needle} here\n")
 

@@ -11,7 +11,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from server import agent, sarvam, voice_routes
+from server import agent, sarvam
+from server import voice_routes
 from server.store import Store
 
 log = logging.getLogger("haanji")
