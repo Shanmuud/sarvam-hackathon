@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#07151a">
   <title>Haan Ji · Live demo</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d9488'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-family='system-ui,sans-serif' font-size='30' font-weight='700' fill='%23fff'%3EHJ%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/demo/tokens.css">
   <link rel="stylesheet" href="/demo/demo.css">
   <script src="/demo/demo.js" defer></script>
 </head>
@@ -45,7 +46,7 @@
     </aside>
 
     <section class="side side-owner" aria-labelledby="ownerLabel">
-      <h2 id="ownerLabel"><span aria-hidden="true">📱</span> Your phone</h2>
+      <h2 id="ownerLabel"><span aria-hidden="true">📱</span> Your phone <span id="sampleTag" class="sample" hidden>Separate sample call</span></h2>
       <div class="slot">
         <div class="device">
           <iframe id="ownerFrame" data-src="/dashboard/" title="Your phone: the Haan Ji dashboard"></iframe>

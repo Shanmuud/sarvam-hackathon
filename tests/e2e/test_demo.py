@@ -157,3 +157,26 @@ def test_hang_up_can_be_reached_in_a_short_window(page, base_url, width, height)
     page.mouse.wheel(0, max(0, box["y"] + box["height"] - height + 8))
 
     expect(hang_up).to_be_in_viewport(ratio=0.99)  # A scaled frame rounds to 0.9999.
+
+
+@pytest.mark.parametrize("width, height", [(900, 620), (1280, 720), (1366, 650), (1920, 1080)])
+def test_side_by_side_phones_stay_readable_with_the_call_buttons_on_screen(page, base_url, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    page.goto(f"{base_url}/demo/?mock=1")
+    caller = page.frame_locator("#callerFrame")
+    expect(caller.locator("#hangupButton")).to_be_visible(timeout=15_000)
+
+    for device in page.locator(".device").all():
+        assert float(device.evaluate("node => node.style.getPropertyValue('--scale')")) >= 0.85
+    for button in ("#micButton", "#hangupButton"):
+        expect(caller.locator(button)).to_be_in_viewport(ratio=0.99)
+
+
+def test_mock_mode_marks_your_phone_as_a_separate_sample_call(page, base_url):
+    page.goto(f"{base_url}/demo/")
+    tag = page.get_by_text("Separate sample call")
+    expect(tag).to_be_hidden()
+
+    page.click("#mockSwitch")
+
+    expect(tag).to_be_visible()

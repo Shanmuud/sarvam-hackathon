@@ -1,25 +1,5 @@
-/* Haan Ji side-by-side demo. Stacked on phones; a 16:9 stage that fills the window on wide screens. */
+/* Haan Ji side-by-side demo. Stacked on phones; a 16:9 stage that fills the window on wide screens. Tokens: tokens.css. */
 :root {
-  color-scheme: dark;
-  --bg: #07151a;
-  --surface: #0f262d;
-  --ink: #f3f7f6;
-  --muted: #a9c2c2;
-  --line: rgb(255 255 255 / 14%);
-  --saffron: #ff9d3b;
-  --teal: #5eead4;
-
-  --space-1: 0.5rem;
-  --space-2: 0.75rem;
-  --space-3: 1rem;
-  --space-4: 1.5rem;
-  --space-5: 2.5rem;
-
-  --text-s: 0.875rem;
-  --text-m: 1rem;
-  --text-l: 1.25rem;
-
-  --touch: 2.75rem;
   --bezel: 4px; /* Thin while stacked, to give the framed page a real phone's width. */
 }
 
@@ -32,8 +12,8 @@ body {
   min-height: 100dvh;
   margin: 0;
   background:
-    radial-gradient(50rem 30rem at 0% 0%, rgb(255 157 59 / 16%), transparent 70%),
-    radial-gradient(50rem 30rem at 100% 100%, rgb(13 148 136 / 24%), transparent 70%),
+    radial-gradient(50rem 30rem at 0% 0%, var(--saffron-glow), transparent 70%),
+    radial-gradient(50rem 30rem at 100% 100%, var(--teal-glow), transparent 70%),
     var(--bg);
   color: var(--ink);
   font: var(--text-m)/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -74,7 +54,7 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
   width: 2.25rem;
   height: 2.25rem;
   border-radius: 0.65rem;
-  background: #0f766e;
+  background: var(--teal-deep);
   font-size: var(--text-s);
 }
 
@@ -86,8 +66,8 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
   gap: var(--space-1);
   min-height: var(--touch);
   padding: 0 var(--space-3);
-  border: 1px solid rgb(255 255 255 / 32%);
-  border-radius: 99rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--pill);
   background: transparent;
   color: var(--ink);
   font: 700 var(--text-s) system-ui, sans-serif;
@@ -98,8 +78,8 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
   position: relative;
   width: 2.25rem;
   height: 1.25rem;
-  border-radius: 99rem;
-  background: #5d7377;
+  border-radius: var(--pill);
+  background: var(--switch-off);
   transition: background-color 0.2s;
 }
 
@@ -111,12 +91,12 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
   width: 1rem;
   height: 1rem;
   border-radius: 50%;
-  background: #fff;
+  background: var(--white);
   transition: transform 0.2s;
 }
 
 .switch[aria-checked="true"] { border-color: var(--saffron); }
-.switch[aria-checked="true"] .track { background: #d97706; }
+.switch[aria-checked="true"] .track { background: var(--switch-on); }
 .switch[aria-checked="true"] .track::after { transform: translateX(1rem); }
 
 .noscript { padding: var(--space-3); text-align: center; }
@@ -137,7 +117,7 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
 .side h2 {
   padding: 0.25rem var(--space-3);
   border: 1px solid var(--line);
-  border-radius: 99rem;
+  border-radius: var(--pill);
   background: var(--surface);
   font-size: var(--text-m);
 }
@@ -157,10 +137,10 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
   height: calc(var(--h) * var(--scale) * 1px + 2 * var(--bezel));
   max-width: 100%;
   overflow: hidden;
-  border: var(--bezel) solid #02080a;
+  border: var(--bezel) solid var(--bezel-ink);
   border-radius: 2.5rem;
   background: var(--surface);
-  box-shadow: 0 0 0 1px var(--line), 0 1.5rem 3.5rem rgb(0 0 0 / 50%);
+  box-shadow: 0 0 0 1px var(--line), 0 1.5rem 3.5rem var(--shadow);
 }
 
 .device iframe {
@@ -170,6 +150,15 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
   border: 0;
   transform: scale(var(--scale));
   transform-origin: 0 0;
+}
+
+.sample {
+  margin-left: var(--space-1);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--saffron);
+  border-radius: var(--pill);
+  color: var(--saffron);
+  font-size: var(--text-s);
 }
 
 /* ---------- middle rail ---------- */
@@ -200,7 +189,7 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
   height: 2rem;
   border-radius: 50%;
   background: var(--saffron);
-  color: #1d1003;
+  color: var(--on-saffron);
   font-weight: 800;
 }
 
@@ -212,7 +201,7 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
    Needs height too: a phone held sideways is wide, but must stack and scroll.
    demo.js asks the first of these queries, so keep the two in step. */
 
-@media (min-width: 900px) and (min-height: 560px) {
+@media (min-width: 900px) and (min-height: 620px) {
   :root { --bezel: 8px; }
 
   body { height: 100vh; height: 100dvh; overflow: hidden; }
@@ -245,7 +234,7 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
   .note { min-height: 1.3rem; }
 }
 
-@media (min-width: 1200px) and (min-height: 560px) {
+@media (min-width: 1200px) and (min-height: 620px) {
   .stage {
     grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);

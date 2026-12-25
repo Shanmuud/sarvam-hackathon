@@ -4,7 +4,7 @@
 
   const PHONE = { width: 390, height: 844 };
   const STACKED_HEIGHT = 760;
-  const MIN_SCALE = 0.4;
+  const MIN_SCALE = 0.85; // Any smaller and the text inside the phones is hard to read.
   const READ_MS = 1800; // Time to read a reply before the mock caller answers.
   const HOLD_MS = 1600; // How long the mock caller holds the mic.
 
@@ -13,7 +13,7 @@
   const ownerFrame = $('ownerFrame');
   const mockSwitch = $('mockSwitch');
   const note = $('note');
-  const wide = matchMedia('(min-width: 900px) and (min-height: 560px)');
+  const wide = matchMedia('(min-width: 900px) and (min-height: 620px)');
 
   let mock = new URLSearchParams(location.search).get('mock') === '1';
   let run = 0; // Goes up on every restart or takeover, which stops the older mock caller.
@@ -23,7 +23,7 @@
 
   /* ---------- size ---------- */
 
-  // Each frame keeps a real phone's viewport and is scaled to the room it has.
+  // Each frame has a phone's width. In a short window it gets a shorter viewport, not smaller text.
   function fit() {
     for (const device of document.querySelectorAll('.device')) {
       const slot = device.parentElement;
@@ -32,10 +32,9 @@
       let height = PHONE.height;
       let scale = 1;
       if (wide.matches) {
-        scale = Math.max(MIN_SCALE, Math.min(
-          (slot.clientWidth - 2 * bezel) / width,
-          (slot.clientHeight - 2 * bezel) / height,
-        ));
+        const room = slot.clientHeight - 2 * bezel;
+        scale = Math.min((slot.clientWidth - 2 * bezel) / width, Math.max(MIN_SCALE, room / height));
+        height = Math.min(height, Math.floor(room / scale));
       } else {
         width = Math.min(width, slot.clientWidth - 2 * bezel);
         height = STACKED_HEIGHT;
@@ -117,6 +116,7 @@
 
     mockSwitch.setAttribute('aria-checked', String(mock));
     $('mockState').textContent = mock ? 'On' : 'Off';
+    $('sampleTag').hidden = !mock;
     say(mock
       ? 'Mock mode: each phone plays its own sample call. No backend, no credits.'
       : 'Live mode: press Call on the caller phone. This uses Sarvam credits.');
