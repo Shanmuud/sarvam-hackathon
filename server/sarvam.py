@@ -20,6 +20,7 @@ CHAT_MODEL = "sarvam-105b"
 TTS_MODEL = "bulbul:v3"
 STT_MODEL = "saaras:v4"
 DECISION_MODEL = "sarvam-prism"
+TRANSLATE_MODEL = "mayura:v1"
 
 
 class SarvamError(Exception):
@@ -44,10 +45,10 @@ def api_key() -> str:
     return key
 
 
-def _post(path: str, **kwargs) -> dict:
+def _post(path: str, timeout: float = 60, **kwargs) -> dict:
     headers = {"api-subscription-key": api_key()}
     try:
-        r = requests.post(f"{API}{path}", headers=headers, timeout=60, **kwargs)
+        r = requests.post(f"{API}{path}", headers=headers, timeout=timeout, **kwargs)
     except requests.RequestException as e:
         raise SarvamError(f"{path}: {type(e).__name__}") from None
     if r.status_code >= 400:
@@ -88,6 +89,38 @@ def decide(state: str, question_id: str, instructions: str, criteria: dict[str, 
         return data["answers"][question_id]
     except (KeyError, TypeError):
         raise SarvamError("decisions: unexpected response shape") from None
+
+
+def decide_many(state: str, questions: dict[str, dict], timeout: float) -> dict:
+    """Several Prism questions about one state in a single request -> {question_id: answer}."""
+    data = _post(
+        "/v2/systemone",
+        timeout=timeout,
+        json={"model": DECISION_MODEL, "state": state, "questions": questions},
+    )
+    answers = data.get("answers")
+    if not isinstance(answers, dict):
+        raise SarvamError("decisions: unexpected response shape")
+    return answers
+
+
+def translate(text: str, target_language: str) -> str:
+    """Text in the target language, phrased the way people speak it. The source is auto-detected."""
+    data = _post(
+        "/translate",
+        timeout=20,
+        json={
+            "input": text,
+            "source_language_code": "auto",
+            "target_language_code": target_language,
+            "model": TRANSLATE_MODEL,
+            "mode": "modern-colloquial",
+        },
+    )
+    translated = data.get("translated_text")
+    if not isinstance(translated, str) or not translated.strip():
+        raise SarvamError("translate: unexpected response shape")
+    return translated.strip()
 
 
 def tts(text: str, language: str, cache_dir: pathlib.Path) -> str:

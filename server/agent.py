@@ -11,6 +11,10 @@ GREETING = "Haan ji, kaun bol raha hai?"
 DEFAULT_LANGUAGE = "hi-IN"
 MAX_CALLER_TURNS = 4
 VERDICTS = ("genuine", "spam", "scam")
+# A live scam score this high, or a jump this big, makes the agent ask a verification question.
+RISK_CAUTION = 0.35
+RISK_JUMP = 0.2
+LIVE_RISK_TIMEOUT = 8  # seconds; the caller is waiting on the line
 
 # Languages Bulbul v3 can speak.
 LANGUAGES = {
@@ -41,6 +45,12 @@ Answer with only this JSON: {{"reply": "<what you say>", "done": <true or false>
 
 CLOSING = "- This is the last turn. Do not ask anything more: say you will pass the message on, say goodbye and set done to true."
 
+CAUTION = (
+    "- This call looks risky: {reason}. Ask one short verification question, such as which company "
+    "they are from, the order ID or why they need that information. Reveal no personal data and do "
+    "not set done to true yet."
+)
+
 GOODBYE = {
     "hi-IN": "ठीक है, मैं आपका संदेश पहुँचा दूँगा। धन्यवाद।",
     "te-IN": "సరే, మీ సందేశం చెప్తాను. ధన్యవాదాలు.",
@@ -65,17 +75,33 @@ def parse_json(text: str) -> dict | None:
     return None
 
 
-def respond(transcript: list[dict], language: str) -> tuple[str, bool]:
-    """Next agent line and whether the call should end. transcript ends with a caller line."""
-    caller_turns = sum(1 for line in transcript if line["role"] == "caller")
-    last_turn = caller_turns >= MAX_CALLER_TURNS
+def is_last_turn(transcript: list[dict]) -> bool:
+    return sum(1 for line in transcript if line["role"] == "caller") >= MAX_CALLER_TURNS
+
+
+def is_risky(risk: dict | None, previous: dict | None) -> bool:
+    if not risk:
+        return False
+    jumped = previous is not None and risk["scam"] - previous["scam"] >= RISK_JUMP
+    return risk["scam"] >= RISK_CAUTION or jumped
+
+
+def respond(transcript: list[dict], language: str, warning: str = "") -> tuple[str, bool]:
+    """Next agent line and whether the call should end. transcript ends with a caller line.
+
+    warning is the reason the call looks risky, or empty.
+    """
+    last_turn = is_last_turn(transcript)
+    if last_turn:
+        closing = CLOSING
+    else:
+        closing = CAUTION.format(reason=warning) if warning else ""
     messages = [{
         "role": "system",
-        "content": SYSTEM_PROMPT.format(
-            language=LANGUAGES[language], closing=CLOSING if last_turn else ""
-        ),
+        "content": SYSTEM_PROMPT.format(language=LANGUAGES[language], closing=closing),
     }]
-    for line in transcript:
+    # The owner's own words are left out: the agent line after them already says it to the caller.
+    for line in _without_owner(transcript):
         if line["role"] == "caller":
             messages.append({"role": "user", "content": line["text"]})
         else:
@@ -97,6 +123,19 @@ def respond(transcript: list[dict], language: str) -> tuple[str, bool]:
             raise sarvam.SarvamError("chat: reply missing")
         reply = GOODBYE.get(language, GOODBYE["en-IN"])
     return reply.strip(), last_turn or data.get("done") is True
+
+
+def relay(messages: list[str], language: str) -> str | None:
+    """The owner's messages in the caller's language, or None if they cannot be translated now."""
+    try:
+        return " ".join(sarvam.translate(text, language) for text in messages)
+    except sarvam.SarvamError as e:
+        log.warning("Owner message not translated, keeping it queued: %s", e)
+        return None
+
+
+def _without_owner(transcript: list[dict]) -> list[dict]:
+    return [line for line in transcript if line["role"] != "owner"]
 
 
 def _as_text(transcript: list[dict]) -> str:
@@ -148,6 +187,45 @@ def _verdict_from(choice, probabilities) -> tuple[str, dict]:
     return choice, confidence
 
 
+# Prism picks the strongest warning sign; its label is the one-line reason on the dashboard.
+FLAGS = {
+    "otp": ("Asks for an OTP, PIN, password or CVV.", "asked for OTP, PIN or password"),
+    "money": ("Asks to pay, transfer or refund money.", "asked for money"),
+    "identity": ("Asks for bank, card, Aadhaar, PAN or other identity details.", "asked for bank or ID details"),
+    "threat": ("Threatens arrest or a blocked account, or demands urgent action.", "threatens or rushes"),
+    "official": ("Claims to be from a bank, police, government or company without proof.", "unverified official claim"),
+    "sales": ("Sells a loan, insurance, offer or service.", "sales pitch"),
+    "none": ("Nothing suspicious so far.", "no warning signs"),
+}
+FLAG_INSTRUCTIONS = "Which warning sign from the caller is the most serious so far?"
+
+
+def assess(transcript: list[dict]) -> dict | None:
+    """Live risk of a call in progress: {genuine, spam, scam, reason}. None if Prism fails."""
+    questions = {
+        "verdict": {"type": "choice", "instructions": INSTRUCTIONS, "criteria": CRITERIA},
+        "flag": {
+            "type": "choice",
+            "instructions": FLAG_INSTRUCTIONS,
+            "criteria": {key: criterion for key, (criterion, _) in FLAGS.items()},
+        },
+    }
+    try:
+        answers = sarvam.decide_many(
+            _as_text(_without_owner(transcript)), questions, LIVE_RISK_TIMEOUT
+        )
+        verdict = answers["verdict"]
+        _, scores = _verdict_from(verdict.get("choice"), verdict.get("probabilities"))
+    except (sarvam.SarvamError, ValueError, AttributeError, KeyError) as e:
+        log.warning("Live risk not updated: %s", e)
+        return None
+    try:
+        reason = FLAGS[answers["flag"]["choice"]][1]
+    except (KeyError, TypeError):
+        reason = ""
+    return {**scores, "reason": reason}
+
+
 def _judge(conversation: str) -> tuple[str, dict]:
     """Sarvam Prism first, sarvam-105b JSON if Prism fails."""
     try:
@@ -179,7 +257,7 @@ def summarise(transcript: list[dict]) -> dict | None:
     conversation = _as_text(transcript)
     try:
         written = _write_up(conversation)
-        verdict, confidence = _judge(conversation)
+        verdict, confidence = _judge(_as_text(_without_owner(transcript)))
     except sarvam.SarvamError as e:
         log.warning("Summary failed: %s", e)
         return None
