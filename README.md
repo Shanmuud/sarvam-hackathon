@@ -31,6 +31,17 @@ Tests (Sarvam calls are mocked, no key needed):
 pytest
 ```
 
+Browser end-to-end test (needs ffmpeg): Chromium plays `tests/e2e/fixtures/caller.wav` as its microphone, makes a whole call on `/caller/`, then checks `/dashboard/`. It checks that the browser's webm recording reached speech-to-text and converts to wav. `./script/test` runs it when Playwright is installed, and plain `pytest` skips it.
+
+```bash
+pip install -r requirements-dev.txt
+python -m playwright install chromium
+E2E=1 pytest tests/e2e -s               # Sarvam faked
+E2E_REAL_SARVAM=1 pytest tests/e2e -s   # real Sarvam: uses your key and credits
+```
+
+In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `python -m tests.e2e.make_fixture` regenerates the fixture with Bulbul.
+
 ## Sarvam products
 
 | Product | API | Job in Haan Ji |
