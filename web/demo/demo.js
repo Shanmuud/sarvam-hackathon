@@ -1,11 +1,11 @@
-/* Side-by-side demo: loads the two real pages in frames, sizes them, and in mock mode plays the caller. */
+/* Side-by-side demo: loads the two real pages in frames, sizes them, lights the Sarvam products the
+   call uses, compares voices, and in mock mode plays the caller. */
 (() => {
   'use strict';
 
   const PHONE = { width: 390, height: 844 };
   const STACKED_HEIGHT = 760;
   const MIN_SCALE = 0.85; // Any smaller and the text inside the phones is hard to read.
-  const READ_MS = 1800; // Time to read a reply before the mock caller answers.
   const HOLD_MS = 1600; // How long the mock caller holds the mic.
 
   const $ = (id) => document.getElementById(id);
@@ -14,6 +14,7 @@
   const mockSwitch = $('mockSwitch');
   const note = $('note');
   const wide = matchMedia('(min-width: 900px) and (min-height: 620px)');
+  const roomy = matchMedia('(min-width: 1200px) and (min-height: 620px)'); // The rail has its own column.
 
   let mock = new URLSearchParams(location.search).get('mock') === '1';
   let run = 0; // Goes up on every restart or takeover, which stops the older mock caller.
@@ -46,6 +47,96 @@
         ? `${Math.max(0, (slot.clientWidth - width * scale - 2 * bezel) / 2)}px`
         : '';
     }
+  }
+
+  /* ---------- product rail ---------- */
+
+  // What the caller page reports, and the product that event proves was used.
+  const PRODUCT_FOR = {
+    upload: 'saaras', reply: 'llm', playback: 'tts', live_risk: 'prism', owner_relayed: 'translate',
+  };
+
+  function setPill(pill, lit) {
+    pill.dataset.lit = String(lit);
+    pill.querySelector('.used').textContent = lit ? '✓ used' : '';
+  }
+
+  function resetRail() {
+    for (const pill of document.querySelectorAll('[data-product]')) setPill(pill, false);
+    $('latency').textContent = 'Last turn: –';
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.origin !== location.origin || event.source !== callerFrame.contentWindow) return;
+    const { source, event: name, ms, simulated } = event.data || {};
+    if (source !== 'haanji-caller') return;
+
+    if (name === 'call-start') resetRail();
+    else if (name === 'turn') {
+      $('latency').textContent = `Last turn: ${Number(ms).toLocaleString('en-IN')} ms${simulated ? ' (simulated)' : ''}`;
+    } else if (PRODUCT_FOR[name]) {
+      setPill(document.querySelector(`[data-product="${PRODUCT_FOR[name]}"]`), true);
+    }
+  });
+
+  /* ---------- compare voices ---------- */
+
+  const compare = $('compare');
+  const sides = { a: $('playA'), b: $('playB') };
+  const samples = {}; // Fetched once each: the server may have to make the audio.
+  const voice = new Audio();
+  let chosen = 'hinglish';
+
+  // The panel appears only once the server has answered, so it stays hidden without the endpoint.
+  async function showSample(id) {
+    chosen = id;
+    for (const chip of compare.querySelectorAll('[data-sample]')) {
+      chip.setAttribute('aria-pressed', String(chip.dataset.sample === id));
+    }
+    voice.pause();
+    $('sampleText').textContent = '';
+    for (const button of Object.values(sides)) button.disabled = true;
+    $('compareStatus').textContent = 'Making both voices…';
+
+    try {
+      if (!samples[id]) {
+        const response = await fetch(`/api/demo/tts-compare?sample=${id}`);
+        if (response.status === 404) compare.hidden = true;
+        if (!response.ok) throw new Error(`tts-compare returned ${response.status}`);
+        samples[id] = await response.json();
+      }
+    } catch (error) {
+      console.warn('Could not load the voice sample:', error.message);
+      if (chosen === id) $('compareStatus').textContent = 'Could not load this sample. Choose it again to retry.';
+      return;
+    }
+    if (chosen !== id || mock) return;
+
+    const data = samples[id];
+    $('sampleText').textContent = data.sample_text;
+    for (const [key, button] of Object.entries(sides)) {
+      button.textContent = `▶ ${data[key].label} · ${data[key].ms} ms`;
+      button.disabled = false;
+    }
+    $('compareStatus').textContent = '';
+    if (compare.hidden) {
+      compare.open = roomy.matches;
+      compare.hidden = false;
+    }
+  }
+
+  for (const chip of compare.querySelectorAll('[data-sample]')) {
+    chip.addEventListener('click', () => showSample(chip.dataset.sample));
+  }
+  for (const [key, button] of Object.entries(sides)) {
+    button.addEventListener('click', () => {
+      const clip = samples[chosen][key];
+      voice.src = `data:${clip.mime};base64,${clip.audio_b64}`;
+      voice.play().catch((error) => {
+        console.warn('Could not play the voice sample:', error.message);
+        $('compareStatus').textContent = 'This browser could not play the sample.';
+      });
+    });
   }
 
   /* ---------- the mock caller ---------- */
@@ -93,9 +184,8 @@
     callButton.click();
 
     while (mine === run && phone.dataset.state !== 'idle') {
-      if (phone.dataset.state === 'ready') {
-        await wait(READ_MS);
-        if (mine !== run) return;
+      // The caller page says when its script next speaks, so both phones keep the same time.
+      if (phone.dataset.state === 'ready' && view.performance.now() >= Number(mic.dataset.pressAt)) {
         press('pointerdown');
         holding = true;
         await wait(HOLD_MS);
@@ -103,7 +193,7 @@
         holding = false;
         press('pointerup');
       }
-      await wait(200);
+      await wait(100);
     }
     if (mine === run) say('Mock call finished. Press Restart to play it again.');
   }
@@ -116,10 +206,13 @@
 
     mockSwitch.setAttribute('aria-checked', String(mock));
     $('mockState').textContent = mock ? 'On' : 'Off';
-    $('sampleTag').hidden = !mock;
     say(mock
-      ? 'Mock mode: each phone plays its own sample call. No backend, no credits.'
-      : 'Live mode: press Call on the caller phone. This uses Sarvam credits.');
+      ? 'Mock mode: both phones play the same scripted call. No backend, no credits.'
+      : 'Live mode: press Call or a sample caller on the caller phone. This uses Sarvam credits.');
+    resetRail();
+    voice.pause();
+    if (mock) compare.hidden = true;
+    else showSample(chosen);
 
     callerFrame.onload = () => {
       // Frames start on about:blank, which has no call button to press.
