@@ -20,7 +20,7 @@
   --text-l: 1.25rem;
 
   --touch: 2.75rem;
-  --bezel: 8px; /* Keep in step with BEZEL in demo.js. */
+  --bezel: 4px; /* Thin while stacked, to give the framed page a real phone's width. */
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -129,7 +129,7 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   width: 100%;
-  padding: var(--space-3) var(--space-3) max(var(--space-4), env(safe-area-inset-bottom));
+  padding: var(--space-3) 0.25rem max(var(--space-4), env(safe-area-inset-bottom));
 }
 
 .side { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); min-width: 0; }
@@ -174,7 +174,7 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
 
 /* ---------- middle rail ---------- */
 
-.rail { order: 3; display: flex; flex-direction: column; gap: var(--space-3); }
+.rail { order: 3; display: flex; flex-direction: column; gap: var(--space-3); padding-inline: var(--space-2); }
 
 .pipeline { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; counter-reset: step; }
 
@@ -211,6 +211,8 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
 /* ---------- wide: everything fits in one window ---------- */
 
 @media (min-width: 900px) {
+  :root { --bezel: 8px; }
+
   body { height: 100vh; height: 100dvh; overflow: hidden; }
 
   .bar { flex-wrap: nowrap; padding-inline: var(--space-4); }

@@ -4,7 +4,6 @@
 
   const PHONE = { width: 390, height: 844 };
   const STACKED_HEIGHT = 760;
-  const BEZEL = 8; // Matches --bezel in demo.css.
   const MIN_SCALE = 0.4;
   const READ_MS = 1800; // Time to read a reply before the mock caller answers.
   const HOLD_MS = 1600; // How long the mock caller holds the mic.
@@ -28,23 +27,24 @@
   function fit() {
     for (const device of document.querySelectorAll('.device')) {
       const slot = device.parentElement;
+      const bezel = device.clientLeft; // The border width set in demo.css.
       let width = PHONE.width;
       let height = PHONE.height;
       let scale = 1;
       if (wide.matches) {
         scale = Math.max(MIN_SCALE, Math.min(
-          (slot.clientWidth - 2 * BEZEL) / width,
-          (slot.clientHeight - 2 * BEZEL) / height,
+          (slot.clientWidth - 2 * bezel) / width,
+          (slot.clientHeight - 2 * bezel) / height,
         ));
       } else {
-        width = Math.min(width, slot.clientWidth - 2 * BEZEL);
+        width = Math.min(width, slot.clientWidth - 2 * bezel);
         height = STACKED_HEIGHT;
       }
       device.style.setProperty('--w', width);
       device.style.setProperty('--h', height);
       device.style.setProperty('--scale', scale);
       device.style.left = wide.matches
-        ? `${Math.max(0, (slot.clientWidth - width * scale - 2 * BEZEL) / 2)}px`
+        ? `${Math.max(0, (slot.clientWidth - width * scale - 2 * bezel) / 2)}px`
         : '';
     }
   }
