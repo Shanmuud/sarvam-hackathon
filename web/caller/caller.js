@@ -196,9 +196,18 @@
     player.play().catch(() => {});
   }
 
-  /** Plays a base64 wav. Resolves when it ends, fails, or is stopped. */
-  function playReply(current, base64) {
-    if (base64) return playSource(current, `data:audio/wav;base64,${base64}`);
+  // The server's word for it, else what the first bytes say. Voices differ in what they return.
+  function audioType(base64, declared) {
+    if (declared) return declared;
+    const head = atob(base64.slice(0, 8));
+    const mp3Frame = head.charCodeAt(0) === 0xff && (head.charCodeAt(1) & 0xe0) === 0xe0;
+    if (head.startsWith('ID3') || mp3Frame) return 'audio/mpeg';
+    return head.startsWith('OggS') ? 'audio/ogg' : 'audio/wav';
+  }
+
+  /** Plays base64 audio. Resolves when it ends, fails, or is stopped. */
+  function playReply(current, base64, mime) {
+    if (base64) return playSource(current, `data:${audioType(base64, mime)};base64,${base64}`);
     stopPlayback(current);
     return wait(1500);
   }
@@ -292,7 +301,7 @@
     else delete ui.mic.dataset.pressAt;
 
     if (reply.reply_audio_b64) tellDemo('playback');
-    await playReply(current, reply.reply_audio_b64);
+    await playReply(current, reply.reply_audio_b64, reply.reply_audio_mime);
     if (call !== current) return;
 
     if (reply.done) {
