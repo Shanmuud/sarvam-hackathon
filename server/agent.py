@@ -1,6 +1,7 @@
 """How Haan Ji talks, and how a finished call is summarised and judged."""
 import json
 import logging
+import math
 import re
 
 from server import sarvam
@@ -175,12 +176,16 @@ def _verdict_from(choice, probabilities) -> tuple[str, dict]:
     if not isinstance(probabilities, dict):
         raise ValueError("no probabilities")
     try:
-        scores = {v: max(0.0, float(probabilities.get(v, 0))) for v in VERDICTS}
-    except TypeError:
+        raw = {v: float(probabilities.get(v, 0)) for v in VERDICTS}
+    except (TypeError, OverflowError):
         raise ValueError("bad probability") from None
+    # NaN would reach calls.json as a bare NaN, which is not JSON.
+    if not all(math.isfinite(value) for value in raw.values()):
+        raise ValueError("probability is not a finite number")
+    scores = {v: max(0.0, value) for v, value in raw.items()}
     total = sum(scores.values())
-    if not total > 0:
-        raise ValueError("probabilities are all zero")
+    if not 0 < total < math.inf:
+        raise ValueError("probabilities do not add up to a positive number")
     confidence = {v: round(s / total, 4) for v, s in scores.items()}
     if choice not in VERDICTS:
         choice = max(confidence, key=confidence.get)

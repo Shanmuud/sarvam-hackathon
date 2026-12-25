@@ -46,6 +46,8 @@ E2E=1 pytest tests/e2e -s               # Sarvam faked
 E2E_REAL_SARVAM=1 pytest tests/e2e -s   # real Sarvam: uses your key and credits
 ```
 
+Test coverage: the browser JavaScript in `web/` has no unit tests; only the end-to-end test above exercises it.
+
 In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `python -m tests.e2e.make_fixture` regenerates the fixture with Bulbul.
 
 ## Sarvam products

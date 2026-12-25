@@ -25,6 +25,7 @@ playwright_api = pytest.importorskip(
     "playwright.sync_api", reason="Playwright is not installed: pip install -r requirements-dev.txt"
 )
 
+import requests  # noqa: E402
 import uvicorn  # noqa: E402
 
 from server import sarvam  # noqa: E402
@@ -61,9 +62,18 @@ class Spy:
         self.heard: list[bytes] = []  # audio given to sarvam.stt
         self.uploads: list[str] = []  # real mode: MIME type of each upload to Saaras
         self.transcripts: list[str] = []
+        self.real_requests: list[str] = []  # mock mode: URLs that tried to leave the process
 
 
 def _fake_sarvam(monkeypatch, spy: Spy) -> None:
+    def no_network(session, method, url, *args, **kwargs):
+        spy.real_requests.append(url)
+        raise requests.ConnectionError("the mock run must not use the network")
+
+    # A dummy key keeps the real one in .env unread, and lets a missed stub reach the guard above.
+    monkeypatch.setenv("SARVAM_API_KEY", "e2e-dummy-key")
+    monkeypatch.setattr(requests.Session, "request", no_network)
+
     def stt(audio):
         spy.heard.append(audio)
         spy.transcripts.append(FAKE_TRANSCRIPT)
@@ -74,12 +84,19 @@ def _fake_sarvam(monkeypatch, spy: Spy) -> None:
             return '{"who": "Ramesh", "what": "Courier delivery", "two_line": "Ramesh called.\\nHe has a courier."}'
         return '{"reply": "%s", "done": true}' % FAKE_REPLY
 
+    verdict = {"choice": "genuine", "probabilities": {"genuine": 0.9, "spam": 0.06, "scam": 0.04}}
+
     def decide(state, question_id, instructions, criteria):
-        return {"choice": "genuine", "probabilities": {"genuine": 0.9, "spam": 0.06, "scam": 0.04}}
+        return verdict
+
+    def decide_many(state, questions, timeout):
+        return {"verdict": verdict, "flag": {"choice": "none"}}
 
     monkeypatch.setattr(sarvam, "stt", stt)
     monkeypatch.setattr(sarvam, "chat", chat)
     monkeypatch.setattr(sarvam, "decide", decide)
+    monkeypatch.setattr(sarvam, "decide_many", decide_many)
+    monkeypatch.setattr(sarvam, "translate", lambda text, language: text)
     monkeypatch.setattr(sarvam, "tts", lambda text, language, cache_dir: _silent_wav_b64())
 
 
@@ -226,3 +243,4 @@ def test_call_from_fake_microphone_to_dashboard(page, base_url, spy):
         expect(item.locator(".row .verdict")).to_have_text("Genuine")
     _say(f"PROOF dashboard shows the call: {item.locator('.row .verdict').text_content()} - "
          f"{item.locator('.row-who').text_content()}")
+    assert spy.real_requests == [], "a Sarvam call is not stubbed and would have spent credits"
