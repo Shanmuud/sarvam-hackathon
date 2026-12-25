@@ -373,7 +373,8 @@ h1, h2, p { margin: 0; }
 /* A short frame, as in a small demo window: the subtitles and the call buttons come first. */
 @media (max-height: 600px) {
   .screen-call { gap: 6px; }
-  .screen-call .caller-face, .screen-call .hd { display: none; }
+  .screen-call .avatar, .screen-call .pulse, .screen-call .hd { display: none; }
+  .screen-call .caller-face { min-height: 0; margin-top: 0; gap: 0; } /* Only the language chip is left. */
   .call-header h2 { margin-top: 0; font-size: 17px; }
   .screen-call .transcript { min-height: 80px; }
   .screen-call .controls { flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; column-gap: 24px; }

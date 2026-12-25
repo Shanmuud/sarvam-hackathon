@@ -113,6 +113,7 @@ def test_the_newest_subtitle_is_whole_in_a_small_demo_window(page, base_url, mon
 
     expect(caller.locator("#transcript .line-agent span:not(.dots)")).to_have_count(2, timeout=30_000)
     expect(caller.locator("#transcript .line").last).to_be_in_viewport(ratio=0.99)
+    expect(caller.locator("#languageChip")).to_be_in_viewport(ratio=0.99)
     for selector in ("#micButton", "#hangupButton"):
         expect(caller.locator(selector)).to_be_in_viewport(ratio=0.99)
 
