@@ -20,6 +20,7 @@ VERDICTS = ("genuine", "spam", "scam")
 RISK_CAUTION = 0.35
 RISK_JUMP = 0.2
 LIVE_RISK_TIMEOUT = 8  # seconds; the caller is waiting on the line
+SUMMARY_TIMEOUT = 60  # nobody is waiting on the line any more
 # Prism scores an honest doorstep OTP about 0.9 however the rubric is worded. Uncertain is this:
 # careful enough to ask questions, short of the dashboard's alarm at 0.7.
 DELIVERY_SCAM_CAP = 0.45
@@ -331,9 +332,9 @@ def _soften(scores: dict) -> dict:
     return {**scores, "genuine": round(scores["genuine"] + excess, 4), "scam": round(scores["scam"] - excess, 4)}
 
 
-def assess(transcript: list[dict]) -> dict | None:
-    """Live risk of a call in progress: {genuine, spam, scam, reason}. None if Prism fails."""
-    questions = {
+def _questions() -> dict:
+    """The verdict and the warning sign, asked of Prism in one request."""
+    return {
         "verdict": {"type": "choice", "instructions": INSTRUCTIONS, "criteria": CRITERIA},
         "flag": {
             "type": "choice",
@@ -341,9 +342,13 @@ def assess(transcript: list[dict]) -> dict | None:
             "criteria": {key: criterion for key, (criterion, _) in FLAGS.items()},
         },
     }
+
+
+def assess(transcript: list[dict]) -> dict | None:
+    """Live risk of a call in progress: {genuine, spam, scam, reason}. None if Prism fails."""
     try:
         answers = sarvam.decide_many(
-            _as_text(_without_owner(transcript)), questions, LIVE_RISK_TIMEOUT
+            _as_text(_without_owner(transcript)), _questions(), LIVE_RISK_TIMEOUT
         )
         verdict = answers["verdict"]
         _, scores = _verdict_from(verdict.get("choice"), verdict.get("probabilities"))
@@ -360,12 +365,25 @@ def assess(transcript: list[dict]) -> dict | None:
     return {**scores, "reason": reason}
 
 
-def _judge(conversation: str) -> tuple[str, dict]:
-    """Sarvam Prism first, sarvam-105b JSON if Prism fails."""
+def _judge(conversation: str, delivery: bool = False) -> tuple[str, dict]:
+    """Sarvam Prism first, sarvam-105b JSON if Prism fails.
+
+    delivery: the words look like a doorstep OTP. The score is softened only if Prism's warning
+    sign says so too, as in assess.
+    """
     try:
-        answer = sarvam.decide(conversation, "verdict", INSTRUCTIONS, CRITERIA)
-        return _verdict_from(answer.get("choice"), answer.get("probabilities"))
-    except (sarvam.SarvamError, ValueError, AttributeError) as e:
+        if delivery:
+            answers = sarvam.decide_many(conversation, _questions(), SUMMARY_TIMEOUT)
+            answer = answers["verdict"]
+        else:
+            answer = sarvam.decide(conversation, "verdict", INSTRUCTIONS, CRITERIA)
+        verdict, confidence = _verdict_from(answer.get("choice"), answer.get("probabilities"))
+        if delivery and confidence["scam"] > DELIVERY_SCAM_CAP:
+            if (answers.get("flag") or {}).get("choice") == "delivery_otp":
+                confidence = _soften(confidence)
+                verdict = max(confidence, key=confidence.get)
+        return verdict, confidence
+    except (sarvam.SarvamError, ValueError, AttributeError, KeyError) as e:
         log.warning("Prism failed, falling back to sarvam-105b: %s", e)
 
     options = "\n".join(f"- {k}: {v}" for k, v in CRITERIA.items())
@@ -388,13 +406,11 @@ def summarise(transcript: list[dict]) -> dict | None:
     """The call summary, or None if the caller never spoke or Sarvam is unavailable."""
     if not heard_caller(transcript):
         return None
-    judged = POOL.submit(_judge, _as_text(_without_owner(transcript)))
+    delivery = keywords.flag(transcript) == "delivery_otp"
+    judged = POOL.submit(_judge, _as_text(_without_owner(transcript)), delivery)
     try:
         written = _write_up(_as_text(transcript))
         verdict, confidence = judged.result()
-        if keywords.flag(transcript) == "delivery_otp" and confidence["scam"] > DELIVERY_SCAM_CAP:
-            confidence = _soften(confidence)
-            verdict = max(confidence, key=confidence.get)
     except sarvam.SarvamError as e:
         log.warning("Summary failed: %s", e)
         return None

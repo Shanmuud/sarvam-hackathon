@@ -214,3 +214,23 @@ def test_the_final_verdict_stays_scam_for_anything_worse(client, fake, heard):
     say(client, call_id)
     summary = end(client, call_id)["summary"]
     assert (summary["verdict"], summary["confidence"]["scam"]) == ("scam", 0.9)
+
+
+@pytest.mark.parametrize("heard, flag", [
+    ("Flipkart delivery, आपका केवाईसी update, OTP bataiye", "identity"),
+    ("Amazon delivery, tell me the OTP and your Aadhaar number", "otp"),
+])
+def test_prism_must_agree_before_the_final_verdict_is_softened(client, fake, heard, flag):
+    fake.transcript, fake.risk, fake.flag = heard, HIGH, flag
+    call_id = start(client)["call_id"]
+    say(client, call_id)
+    summary = end(client, call_id)["summary"]
+    assert (summary["verdict"], summary["confidence"]["scam"]) == ("scam", 0.9)
+
+
+def test_the_backup_judge_is_never_softened(client, fake):
+    fake.transcript, fake.prism_status = DOORSTEP, 500
+    call_id = start(client)["call_id"]
+    say(client, call_id)
+    summary = end(client, call_id)["summary"]
+    assert (summary["verdict"], summary["confidence"]["scam"]) == ("scam", 0.5)
