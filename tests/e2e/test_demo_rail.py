@@ -157,6 +157,23 @@ def test_the_phones_make_room_when_the_compare_panel_appears(page, base_url, wid
         assert box["y"] + box["height"] <= rail_top + 1, "a phone covers the product rail"
 
 
+def test_the_call_buttons_stay_on_screen_in_a_small_window_with_the_compare_panel(page, base_url):
+    page.set_viewport_size({"width": 900, "height": 620})
+    page.route(COMPARE, fake_compare)
+    page.goto(f"{base_url}/demo/")
+    expect(page.locator("#compare")).to_be_visible()
+    page.wait_for_timeout(500)
+    caller = page.frame_locator("#callerFrame")
+
+    for selector in ("#callButton", "[data-scenario='kyc']"):
+        expect(caller.locator(selector)).to_be_in_viewport(ratio=0.99)
+
+    caller.locator("[data-scenario='kyc']").click()
+
+    for selector in ("#micButton", "#hangupButton"):
+        expect(caller.locator(selector)).to_be_in_viewport(ratio=0.99)
+
+
 def test_mock_mode_does_not_call_the_compare_endpoint(page, base_url):
     calls = []
     page.on("request", lambda request: "tts-compare" in request.url and calls.append(request.url))

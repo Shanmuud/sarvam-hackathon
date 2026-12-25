@@ -370,6 +370,13 @@ h1, h2, p { margin: 0; }
   .samples { margin: 8px 0; }
 }
 
+/* A very short frame, as in a small demo window: keep the samples and the call buttons on screen. */
+@media (max-height: 520px) {
+  .screen-start .avatar-lg, .screen-start .eyebrow { display: none; }
+  .screen-call .avatar, .pulse { display: none; }
+  .caller-face { min-height: 0; }
+}
+
 /* ---------- motion ---------- */
 
 @keyframes call-glow {
