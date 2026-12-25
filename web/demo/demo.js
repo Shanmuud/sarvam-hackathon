@@ -1,0 +1,137 @@
+/* Side-by-side demo: loads the two real pages in frames, sizes them, and in mock mode plays the caller. */
+(() => {
+  'use strict';
+
+  const PHONE = { width: 390, height: 844 };
+  const STACKED_HEIGHT = 760;
+  const BEZEL = 8; // Matches --bezel in demo.css.
+  const MIN_SCALE = 0.4;
+  const READ_MS = 1800; // Time to read a reply before the mock caller answers.
+  const HOLD_MS = 1600; // How long the mock caller holds the mic.
+
+  const $ = (id) => document.getElementById(id);
+  const callerFrame = $('callerFrame');
+  const ownerFrame = $('ownerFrame');
+  const mockSwitch = $('mockSwitch');
+  const note = $('note');
+  const wide = matchMedia('(min-width: 900px)');
+
+  let mock = new URLSearchParams(location.search).get('mock') === '1';
+  let run = 0; // Goes up on every restart or takeover, which stops the older mock caller.
+
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const say = (text) => { note.textContent = text; };
+
+  /* ---------- size ---------- */
+
+  // Each frame keeps a real phone's viewport and is scaled to the room it has.
+  function fit() {
+    for (const device of document.querySelectorAll('.device')) {
+      const slot = device.parentElement;
+      let width = PHONE.width;
+      let height = PHONE.height;
+      let scale = 1;
+      if (wide.matches) {
+        scale = Math.max(MIN_SCALE, Math.min(
+          (slot.clientWidth - 2 * BEZEL) / width,
+          (slot.clientHeight - 2 * BEZEL) / height,
+        ));
+      } else {
+        width = Math.min(width, slot.clientWidth - 2 * BEZEL);
+        height = STACKED_HEIGHT;
+      }
+      device.style.setProperty('--w', width);
+      device.style.setProperty('--h', height);
+      device.style.setProperty('--scale', scale);
+      device.style.left = wide.matches
+        ? `${Math.max(0, (slot.clientWidth - width * scale - 2 * BEZEL) / 2)}px`
+        : '';
+    }
+  }
+
+  /* ---------- the mock caller ---------- */
+
+  // Presses the caller page's own buttons, so the recording shows the real UI.
+  async function playCaller(mine) {
+    const view = callerFrame.contentWindow;
+    const page = view.document;
+    const phone = page.querySelector('.phone');
+    const callButton = page.getElementById('callButton');
+    const mic = page.getElementById('micButton');
+    if (!phone || !callButton || !mic) return;
+
+    const takeOver = (event) => {
+      if (!event.isTrusted || mine !== run) return;
+      run += 1;
+      say('You are the caller now. Press Restart to replay the mock call.');
+    };
+    page.addEventListener('pointerdown', takeOver, true);
+    page.addEventListener('keydown', takeOver, true);
+
+    // Mock turns need no audio. A request that never settles means no permission prompt
+    // in the middle of a recording, and nothing in the console.
+    if (view.navigator.mediaDevices) {
+      view.navigator.mediaDevices.getUserMedia = () => new Promise(() => {});
+    }
+
+    const press = (type) => mic.dispatchEvent(
+      new view.PointerEvent(type, { bubbles: true, button: 0, pointerId: 1 }),
+    );
+
+    await wait(600);
+    if (mine !== run) return;
+    callButton.click();
+
+    while (mine === run && phone.dataset.state !== 'idle') {
+      if (phone.dataset.state === 'ready') {
+        await wait(READ_MS);
+        if (mine !== run) return;
+        press('pointerdown');
+        await wait(HOLD_MS);
+        if (mine !== run) return;
+        press('pointerup');
+      }
+      await wait(200);
+    }
+    if (mine === run) say('Mock call finished. Press Restart to play it again.');
+  }
+
+  /* ---------- load ---------- */
+
+  function load() {
+    run += 1;
+    const mine = run;
+
+    mockSwitch.setAttribute('aria-checked', String(mock));
+    $('mockState').textContent = mock ? 'On' : 'Off';
+    say(mock
+      ? 'Mock call playing on both phones. No backend, no credits.'
+      : 'Live mode: press Call on the caller phone. This uses Sarvam credits.');
+
+    callerFrame.onload = () => {
+      // Frames start on about:blank, which has no call button to press.
+      if (mock && mine === run && callerFrame.contentWindow.location.pathname.startsWith('/caller')) {
+        playCaller(mine);
+      }
+    };
+
+    for (const frame of [callerFrame, ownerFrame]) {
+      // replace() keeps frame reloads out of the browser's Back history.
+      frame.contentWindow.location.replace(`${frame.dataset.src}${mock ? '?mock=1' : ''}`);
+    }
+  }
+
+  mockSwitch.addEventListener('click', () => {
+    mock = !mock;
+    const url = new URL(location.href);
+    if (mock) url.searchParams.set('mock', '1');
+    else url.searchParams.delete('mock');
+    history.replaceState(null, '', url);
+    load();
+  });
+  $('restart').addEventListener('click', load);
+  window.addEventListener('resize', fit);
+
+  fit();
+  load();
+})();
