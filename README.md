@@ -1,5 +1,65 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# sarvam hackathon
+# Haan Ji
 
-Created in [T3 Code](https://t3.codes).
+An AI agent that answers your missed calls, talks to the caller in their language (Hindi, Telugu, English, code-mixed), finds out who they are and what they want, and tags the call **Genuine**, **Spam** or **Scam** with a two-line summary.
+
+Sarvam Year-End Hackathon, track 05.
+
+## Setup
+
+Needs Python 3.10+ and a [Sarvam API key](https://docs.sarvam.ai/api/getting-started/welcome). ffmpeg on `PATH` is optional; it is used only if Saaras rejects an upload.
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env            # then set SARVAM_API_KEY
+uvicorn server.app:app
+```
+
+- Caller page: <http://127.0.0.1:8000/caller>
+- Owner dashboard: <http://127.0.0.1:8000/dashboard>
+
+Run one server process (no `--workers`): call state lives in memory, mirrored to `server/data/calls.json`. Set `HAANJI_DATA_DIR` to move it.
+
+There is no authentication and CORS is open, so keep it on localhost or behind your own access control. Anyone who can reach it can read transcripts and spend your credits.
+
+Tests (Sarvam calls are mocked, no key needed):
+
+```bash
+pytest
+```
+
+## Sarvam products
+
+| Product | API | Job in Haan Ji |
+|---|---|---|
+| Saaras v4 (speech-to-text) | `POST /speech-to-text` | Transcribes each caller turn and detects the language |
+| sarvam-105b (chat) | `POST /v1/chat/completions` | Holds the conversation, writes who / what / two-line summary, backup judge |
+| Sarvam Prism (Decisions API) | `POST /v2/systemone` | Genuine / spam / scam verdict with probabilities |
+| Bulbul v3 (text-to-speech) | `POST /text-to-speech` | Speaks the agent's replies, cached by text and language |
+
+## API contract
+
+| Method and path | Request | Response |
+|---|---|---|
+| `POST /api/calls` | none | `{call_id, reply_text, reply_audio_b64, language}` (greeting: "Haan ji, kaun bol raha hai?") |
+| `POST /api/calls/{id}/turn` | multipart field `audio` (webm/opus or wav, up to 30 s) | `{caller_text, language, reply_text, reply_audio_b64, done}` |
+| `POST /api/calls/{id}/end` | none | `call` |
+| `GET /api/calls` | none | `[call]`, newest first |
+| `GET /api/calls/{id}` | none | `call` |
+
+```
+call = {
+  call_id, started_at, status: "live" | "ended", language,
+  transcript: [{role: "agent" | "caller", text, ts}],
+  summary: null | {who, what, verdict: "genuine" | "spam" | "scam",
+                   confidence: {genuine, spam, scam}, two_line}
+}
+```
+
+- `reply_audio_b64` is a base64 wav. `language` is a BCP-47 code such as `hi-IN`. `started_at` and `ts` are ISO 8601 UTC.
+- `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then returns the call with its summary, waiting until it is ready.
+- `summary` is `null` while the call is live, briefly after `done` while it is being written, if the caller never said anything, or if Sarvam failed. In the last case, call `/end` again to retry.
+- Errors: `404` unknown call, `409` turn on an ended call, `400`/`413` empty or oversized audio, `502` a Sarvam call failed (the turn was not saved, so it can be retried).
