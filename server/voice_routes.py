@@ -20,7 +20,6 @@ SAMPLES = {
     "telugu": ("te-IN", "<happy> అమ్మా, మీ మందులు ఈ రోజు సాయంత్రం ఇంటికి వస్తాయి."),
 }
 LABELS = {"a": "Bulbul v4 Flash", "b": "Sarvam's latest TTS model"}
-SENTENCE_CHARS = 230  # two sentences and their tags stay under voice.MAX_CHARS
 
 
 class BriefingRequest(BaseModel):
@@ -36,6 +35,18 @@ def _write(path: pathlib.Path, data: bytes) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_bytes(data)
     os.replace(tmp, path)
+
+
+def _translated(summary: dict, language: str) -> str:
+    """The tagged briefing in language. Falls back to shorter sentences rather than cut one off."""
+    for short in (False, True):
+        tagged = " ".join(
+            f"{tag} {sarvam.translate(sentence, language)}".strip()
+            for tag, sentence in voice.briefing_lines(summary, short=short)
+        )
+        if len(tagged) <= voice.MAX_CHARS:
+            break
+    return tagged
 
 
 def build_router(store: Store) -> APIRouter:
@@ -54,31 +65,30 @@ def build_router(store: Store) -> APIRouter:
                 raise HTTPException(409, "The call has no summary yet")
             cached = call.get("briefings", {}).get(language)
             folder = store.data_dir / "briefings"
-            if cached and (folder / cached["audio"]).is_file():
+            setup = voice.setup_key(language, "warm", expressive=True)
+            if cached and cached.get("voice") == setup and (folder / cached["audio"]).is_file():
                 audio = (folder / cached["audio"]).read_bytes()
                 return {"text": cached["text"], "audio_b64": _b64(audio),
                         "mime": cached["mime"], "language": language}
 
-            lines = [
-                (tag, voice.clip(sarvam.translate(sentence, language), SENTENCE_CHARS))
-                for tag, sentence in voice.briefing_lines(call["summary"])
-            ]
-            tagged = " ".join(f"{tag} {line}".strip() for tag, line in lines)
+            tagged = _translated(call["summary"], language)
             speech = voice.speak(tagged, language, "warm", expressive=True)
             text = voice.strip_tags(tagged)
             extension = "mp3" if speech.mime == "audio/mpeg" else "wav"
             name = f"{call['call_id']}.{language}.{extension}"
             _write(folder / name, speech.audio)
-            call.setdefault("briefings", {})[language] = {"text": text, "audio": name, "mime": speech.mime}
+            call.setdefault("briefings", {})[language] = {
+                "text": text, "audio": name, "mime": speech.mime, "voice": setup,
+            }
             store.save(call)
             return {"text": text, "audio_b64": _b64(speech.audio), "mime": speech.mime, "language": language}
 
     def side(sample: str, key: str) -> dict:
         language, text = SAMPLES[sample]
         expressive = key == "b"
-        # Keyed without the model ID; a changed line or setup gets a new file.
-        configured = expressive and voice.expressive_model() != voice.FLASH_MODEL
-        digest = hashlib.sha256(f"{language}\n{text}\n{configured}".encode()).hexdigest()[:12]
+        # A changed line, tone or model gets a new file.
+        setup = voice.setup_key(language, "warm", expressive)
+        digest = hashlib.sha256(f"{text}\n{setup}".encode()).hexdigest()[:16]
         path = store.data_dir / "tts_compare" / f"{sample}-{key}-{digest}.json"
         if path.is_file():
             cached = json.loads(path.read_text(encoding="utf-8"))
@@ -92,6 +102,9 @@ def build_router(store: Store) -> APIRouter:
     def tts_compare(sample: str):
         if sample not in SAMPLES:
             raise HTTPException(400, f"sample must be one of: {', '.join(SAMPLES)}")
+        if voice.expressive_model() == voice.FLASH_MODEL:
+            # Both sides would be Flash, one of them under the wrong name.
+            raise HTTPException(503, "Sarvam's latest TTS model is not configured")
         with compare_lock:
             a, b = side(sample, "a"), side(sample, "b")
         return {"sample_text": voice.strip_tags(SAMPLES[sample][1]), "a": a, "b": b}

@@ -389,3 +389,109 @@ def test_bench_reports_both_voices_without_the_model_id(fake, tmp_path):
     assert "HTTP 500" in report
     assert FAKE_MODEL not in report
     assert len(list((tmp_path / "audio").glob("*.wav"))) == len(bench.LINES)
+
+
+# No latest model configured
+
+
+def test_compare_refuses_to_pass_flash_off_as_the_latest_model(client, fake, monkeypatch):
+    monkeypatch.delenv("SARVAM_EXPRESSIVE_TTS_MODEL")
+
+    r = compare(client, "telugu")
+
+    assert r.status_code == 503
+    assert "not configured" in r.json()["detail"]
+    assert fake.requests == []
+
+
+def test_bench_skips_the_latest_model_when_not_configured(fake, tmp_path, monkeypatch):
+    monkeypatch.delenv("SARVAM_EXPRESSIVE_TTS_MODEL")
+    bench = load_bench()
+
+    bench.main(tmp_path / "BETA_FEEDBACK.md", tmp_path / "audio")
+
+    report = (tmp_path / "BETA_FEEDBACK.md").read_text(encoding="utf-8")
+    assert len(fake.bodies()) == len(bench.LINES)
+    assert "not configured" in report
+    assert "Sarvam's latest TTS model: median" not in report
+    assert not list((tmp_path / "audio").glob("*"))
+
+
+@pytest.mark.parametrize("line", [
+    f"{voice.MODEL_KEY}={FAKE_MODEL}",
+    f"export {voice.MODEL_KEY}={FAKE_MODEL}",
+    f"{voice.MODEL_KEY}={FAKE_MODEL}  # early access",
+    f"  {voice.MODEL_KEY} = '{FAKE_MODEL}' # early access",
+], ids=["plain", "export", "comment", "quoted"])
+def test_env_file_forms_are_read_as_the_leak_guard_reads_them(monkeypatch, tmp_path, line):
+    monkeypatch.delenv("SARVAM_EXPRESSIVE_TTS_MODEL")
+    env = tmp_path / "dot.env"
+    env.write_text(line + "\n", encoding="utf-8")
+    monkeypatch.setattr(voice, "ENV_FILE", env)
+
+    assert voice.expressive_model() == FAKE_MODEL
+
+
+# Long translations and stale caches
+
+
+class LongTranslations(FakeSarvam):
+    """Translations of sentences that name the caller come back far too long."""
+
+    def post(self, url, **kwargs):
+        response = super().post(url, **kwargs)
+        if url.endswith("/translate") and "Ramesh" in kwargs["json"]["input"]:
+            return Response(200, {"translated_text": "very long " * 60 + "end"})
+        return response
+
+
+@pytest.mark.parametrize("verdict, ending", [("scam", "you are safe."), ("genuine", "what it was about.")])
+def test_long_translations_fall_back_to_shorter_whole_sentences(monkeypatch, tmp_path, verdict, ending):
+    fake = LongTranslations()
+    monkeypatch.setattr(requests, "post", fake.post)
+
+    text = brief(*seeded(tmp_path, verdict=verdict)).json()["text"]
+
+    assert "very long" not in text
+    assert text.endswith(ending)
+    assert len(fake.bodies()[0]["text"]) <= voice.MAX_CHARS
+
+
+def test_spam_briefing_says_it_can_be_ignored(fake, tmp_path):
+    brief(*seeded(tmp_path, verdict="spam"), "hi-IN")
+
+    text = fake.bodies()[0]["text"]
+    assert text.startswith("<happy> ")
+    assert "sell or promote" in text and "ignore" in text
+
+
+def test_briefing_is_remade_when_the_model_changes(fake, tmp_path, monkeypatch):
+    client, call_id = seeded(tmp_path)
+    monkeypatch.delenv("SARVAM_EXPRESSIVE_TTS_MODEL")
+    brief(client, call_id)
+    monkeypatch.setenv("SARVAM_EXPRESSIVE_TTS_MODEL", FAKE_MODEL)
+
+    brief(client, call_id)
+    brief(client, call_id)
+
+    assert [b["model"] for b in fake.bodies()] == ["bulbul:v4-flash", FAKE_MODEL]
+    stored = json.dumps(client.get(f"/api/calls/{call_id}").json())
+    assert FAKE_MODEL not in stored
+
+
+def test_compare_is_remade_when_the_voice_setup_changes(client, fake, monkeypatch):
+    compare(client, "telugu")
+    monkeypatch.setenv("SARVAM_EXPRESSIVE_TTS_MODEL", "another-fake-model")
+    compare(client, "telugu")
+    assert [b["model"] for b in fake.bodies()] == ["bulbul:v4-flash", FAKE_MODEL, "another-fake-model"]
+
+    monkeypatch.setitem(voice.LANGUAGE_SPEAKERS["te-IN"], "warm", "tarun_te_narration")
+    compare(client, "telugu")
+    assert len(fake.bodies()) == 5
+
+
+def test_cache_names_cannot_be_used_to_guess_the_model(monkeypatch):
+    first = voice.setup_key("hi-IN", "warm", True)
+    monkeypatch.setenv("SARVAM_API_KEY", "another-key")
+
+    assert voice.setup_key("hi-IN", "warm", True) != first

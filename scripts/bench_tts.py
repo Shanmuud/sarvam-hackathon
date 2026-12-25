@@ -32,11 +32,16 @@ VOICES = [("Bulbul v4 Flash", False), ("Sarvam's latest TTS model", True)]
 
 def main(report: pathlib.Path = ROOT / "BETA_FEEDBACK.md", audio_dir: pathlib.Path = ROOT / "data" / "bench"):
     audio_dir.mkdir(parents=True, exist_ok=True)
+    # Without a configured model the second column would be Flash under the wrong name.
+    configured = voice.expressive_model() != voice.FLASH_MODEL
     times = {label: [] for label, _ in VOICES}
     rows = []
     for number, (language, text) in enumerate(LINES, 1):
         cells = []
         for label, expressive in VOICES:
+            if expressive and not configured:
+                cells.append("not configured")
+                continue
             try:
                 speech = voice.speak(text, language, "warm", expressive=expressive)
             except sarvam.SarvamError as e:

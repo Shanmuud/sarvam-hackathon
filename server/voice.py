@@ -4,6 +4,7 @@ The ID of the expressive model is private. It is read at call time and is kept
 out of errors, logs and cache files.
 """
 import base64
+import hmac
 import json
 import os
 import pathlib
@@ -70,15 +71,40 @@ def tone_for(live_risk: dict | None) -> str:
     return "warm"
 
 
+def _env_file_value() -> str:
+    """The model in .env, read the way script/leak_guard.py reads it."""
+    if not ENV_FILE.exists():
+        return ""
+    for line in ENV_FILE.read_text(encoding="utf-8-sig").splitlines():
+        name, _, value = line.strip().removeprefix("export ").partition("=")
+        if name.strip() == MODEL_KEY:
+            value = value.strip()
+            if value[:1] in ("'", '"'):
+                return value[1:].partition(value[0])[0]
+            return value.partition(" #")[0].strip()
+    return ""
+
+
 def expressive_model() -> str:
     """The environment, then .env (as sarvam.api_key does), then Bulbul v4 Flash."""
-    model = os.environ.get(MODEL_KEY)
-    if not model and ENV_FILE.exists():
-        for line in ENV_FILE.read_text(encoding="utf-8-sig").splitlines():
-            if line.startswith(f"{MODEL_KEY}="):
-                model = line.split("=", 1)[1].strip().strip("\"'")
-                break
-    return model or FLASH_MODEL
+    return os.environ.get(MODEL_KEY) or _env_file_value() or FLASH_MODEL
+
+
+def _settings(language: str, tone: str, expressive: bool) -> dict:
+    """Everything a TTS request sends apart from the text."""
+    speaker, pace, pitch, loudness = TONES[tone]
+    speaker = LANGUAGE_SPEAKERS.get(language, {}).get(tone, speaker)
+    model = expressive_model() if expressive else FLASH_MODEL
+    settings = {"model": model, "language_code": language, "speaker": speaker}
+    if model == FLASH_MODEL:
+        settings |= {"pace": pace, "pitch": pitch, "loudness": loudness}
+    return settings
+
+
+def setup_key(language: str, tone: str, expressive: bool) -> str:
+    """Names a voice setup in caches. Keyed with the API key, so the model ID cannot be guessed from it."""
+    setup = json.dumps(_settings(language, tone, expressive), sort_keys=True)
+    return hmac.new(sarvam.api_key().encode(), setup.encode(), "sha256").hexdigest()[:16]
 
 
 def strip_tags(text: str, keep: set[str] = frozenset()) -> str:
@@ -116,14 +142,10 @@ def _mime(audio: bytes) -> str:
 
 def speak(text: str, language: str, tone: str, expressive: bool = False) -> Speech:
     """Text spoken in one of the TONES, by the expressive model if asked. REST only."""
-    speaker, pace, pitch, loudness = TONES[tone]
-    speaker = LANGUAGE_SPEAKERS.get(language, {}).get(tone, speaker)
-    model = expressive_model() if expressive else FLASH_MODEL
-    flash = model == FLASH_MODEL
-    text = clip(strip_tags(text, keep=frozenset() if flash else KNOWN_TAGS))
-    payload = {"model": model, "text": text, "language_code": language, "speaker": speaker}
-    if flash:
-        payload |= {"pace": pace, "pitch": pitch, "loudness": loudness}
+    settings = _settings(language, tone, expressive)
+    model, speaker = settings["model"], settings["speaker"]
+    text = clip(strip_tags(text, keep=frozenset() if model == FLASH_MODEL else KNOWN_TAGS))
+    payload = settings | {"text": text}
 
     started = time.perf_counter()
     try:
@@ -162,19 +184,27 @@ def speak(text: str, language: str, tone: str, expressive: bool = False) -> Spee
     return Speech(audio, _mime(audio), ms)
 
 
-def briefing_lines(summary: dict) -> list[tuple[str, str]]:
-    """Two English sentences about a finished call, each with the tags that go before it."""
+def briefing_lines(summary: dict, short: bool = False) -> list[tuple[str, str]]:
+    """Two English sentences about a finished call, each with the tags that go before it.
+
+    short leaves out the caller's own words, for when the full version is too long to speak.
+    """
     # who and what come from the caller's words, so they may not bring tags of their own.
     who, what = (clip(strip_tags(str(summary.get(key, ""))), 120).rstrip(" .!?") for key in ("who", "what"))
+    if short:
+        who = "someone"
     verdict = summary.get("verdict")
     if verdict == "scam":
         return [
-            ("[SIGH]", f"A caller saying they are {who} seemed to be trying to cheat us."),
+            ("[SIGH]", "A caller seemed to be trying to cheat us." if short
+             else f"A caller saying they are {who} seemed to be trying to cheat us."),
             ("<happy>", "Please don't worry, Haan Ji took the call for you and you are safe."),
         ]
     if verdict == "spam":
         return [
-            ("<happy>", f"{who} called to sell or promote something."),
+            ("<happy>", f"{who.capitalize() if short else who} called to sell or promote something."),
             ("", "Nothing to worry about, you can happily ignore it."),
         ]
+    if short:
+        return [("<happy>", "It was a real call."), ("", "Please check the app to see what it was about.")]
     return [("<happy>", f"It was a real call, from {who}."), ("", f"It was about this: {what}.")]
