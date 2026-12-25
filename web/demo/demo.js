@@ -14,7 +14,8 @@
   const mockSwitch = $('mockSwitch');
   const note = $('note');
   const wide = matchMedia('(min-width: 900px) and (min-height: 620px)');
-  const roomy = matchMedia('(min-width: 1200px) and (min-height: 620px)'); // The rail has its own column.
+  const column = matchMedia('(min-width: 1200px) and (min-height: 620px)'); // The rail has its own column.
+  const roomy = matchMedia('(min-width: 1200px) and (min-height: 720px)'); // Room to open the voices unasked.
 
   let mock = new URLSearchParams(location.search).get('mock') === '1';
   let run = 0; // Goes up on every restart or takeover, which stops the older mock caller.
@@ -61,9 +62,21 @@
     pill.querySelector('.used').textContent = lit ? '✓ used' : '';
   }
 
+  // Said by a screen reader. The rail itself changes too quietly to be announced.
+  const announce = (text) => { $('announce').textContent = text; };
+
+  function lightPill(product) {
+    const pill = document.querySelector(`[data-product="${product}"]`);
+    if (pill.dataset.lit === 'true') return;
+    setPill(pill, true);
+    const used = [...document.querySelectorAll('[data-lit="true"] strong')].map((name) => name.textContent);
+    announce(`Used in this call: ${used.join(', ')}`);
+  }
+
   function resetRail() {
     for (const pill of document.querySelectorAll('[data-product]')) setPill(pill, false);
     $('latency').textContent = 'Last turn: –';
+    announce('');
   }
 
   window.addEventListener('message', (event) => {
@@ -74,8 +87,9 @@
     if (name === 'call-start') resetRail();
     else if (name === 'turn') {
       $('latency').textContent = `Last turn: ${Number(ms).toLocaleString('en-IN')} ms${simulated ? ' (simulated)' : ''}`;
+      announce($('latency').textContent);
     } else if (PRODUCT_FOR[name]) {
-      setPill(document.querySelector(`[data-product="${PRODUCT_FOR[name]}"]`), true);
+      lightPill(PRODUCT_FOR[name]);
     }
   });
 
@@ -83,11 +97,18 @@
 
   const compare = $('compare');
   const sides = { a: $('playA'), b: $('playB') };
+  const VOICES = { a: 'Bulbul v4 Flash', b: "Sarvam's latest TTS model" }; // Until a sample has timings.
   const samples = {}; // Fetched once each: the server may have to make the audio.
   const voice = new Audio();
   let chosen = 'hinglish';
 
-  // The panel appears only once the server has answered, so it stays hidden without the endpoint.
+  function revealCompare() {
+    if (!compare.hidden) return;
+    compare.open = roomy.matches;
+    compare.hidden = false;
+  }
+
+  // The panel appears once the server has answered, and stays away when there is nothing to compare.
   async function showSample(id) {
     chosen = id;
     for (const chip of compare.querySelectorAll('[data-sample]')) {
@@ -95,20 +116,29 @@
     }
     voice.pause();
     $('sampleText').textContent = '';
-    for (const button of Object.values(sides)) button.disabled = true;
+    for (const [key, button] of Object.entries(sides)) {
+      button.disabled = true;
+      button.textContent = `▶ ${VOICES[key]}`;
+    }
     $('compareStatus').textContent = 'Making both voices…';
 
     try {
       if (!samples[id]) {
         const response = await fetch(`/api/demo/tts-compare?sample=${id}`);
         // 404: no such endpoint. 503: the server has no latest model to compare against.
-        if (response.status === 404 || response.status === 503) compare.hidden = true;
+        if (response.status === 404 || response.status === 503) {
+          compare.hidden = true;
+          return;
+        }
         if (!response.ok) throw new Error(`tts-compare returned ${response.status}`);
         samples[id] = await response.json();
       }
     } catch (error) {
       console.warn('Could not load the voice sample:', error.message);
-      if (chosen === id) $('compareStatus').textContent = 'Could not load this sample. Choose it again to retry.';
+      if (chosen === id && !mock) {
+        $('compareStatus').textContent = 'Could not load this sample. Choose it again to retry.';
+        revealCompare();
+      }
       return;
     }
     if (chosen !== id || mock) return;
@@ -120,10 +150,7 @@
       button.disabled = false;
     }
     $('compareStatus').textContent = '';
-    if (compare.hidden) {
-      compare.open = roomy.matches;
-      compare.hidden = false;
-    }
+    revealCompare();
   }
 
   for (const chip of compare.querySelectorAll('[data-sample]')) {
@@ -134,10 +161,29 @@
       const clip = samples[chosen][key];
       voice.src = `data:${clip.mime};base64,${clip.audio_b64}`;
       voice.play().catch((error) => {
+        if (error.name === 'AbortError') return; // The other voice was chosen while this one loaded.
         console.warn('Could not play the voice sample:', error.message);
         $('compareStatus').textContent = 'This browser could not play the sample.';
       });
     });
+  }
+
+  // Between the two layouts that stack or give the rail a column, the voices float over the phones.
+  const floating = () => wide.matches && !column.matches;
+  const dismiss = () => { if (floating()) compare.open = false; };
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !compare.open || !floating()) return;
+    if (compare.contains(document.activeElement)) compare.querySelector('summary').focus();
+    dismiss();
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (!compare.contains(event.target)) dismiss();
+  });
+  // A press inside a phone never reaches this document, but it does take the window's focus.
+  window.addEventListener('blur', dismiss);
+  for (const query of [column, roomy]) {
+    query.addEventListener('change', () => { compare.open = roomy.matches; });
   }
 
   /* ---------- the mock caller ---------- */

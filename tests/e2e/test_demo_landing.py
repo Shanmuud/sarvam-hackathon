@@ -16,6 +16,7 @@ def test_the_product_list_names_the_new_voice_and_a_working_translate():
 
     assert "<dt>Sarvam's latest TTS model</dt>" in products
     assert "<dt>Translate</dt>" in products
+    assert "<dt>Sarvam-105B</dt>" in products
     assert "In progress" not in TEXT
 
 

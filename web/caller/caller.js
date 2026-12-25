@@ -133,6 +133,9 @@
     return line;
   }
 
+  // The subtitles shrink when the status or the hint wraps. Keep the newest line in view.
+  new ResizeObserver(() => { ui.transcript.scrollTop = ui.transcript.scrollHeight; }).observe(ui.transcript);
+
   function addThinkingLine() {
     const line = addLine('agent', '');
     const dots = line.querySelector('span');

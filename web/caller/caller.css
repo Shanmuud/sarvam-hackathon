@@ -370,11 +370,19 @@ h1, h2, p { margin: 0; }
   .samples { margin: 8px 0; }
 }
 
-/* A very short frame, as in a small demo window: keep the samples and the call buttons on screen. */
+/* A short frame, as in a small demo window: the subtitles and the call buttons come first. */
+@media (max-height: 600px) {
+  .screen-call { gap: 6px; }
+  .screen-call .caller-face, .screen-call .hd { display: none; }
+  .call-header h2 { margin-top: 0; font-size: 17px; }
+  .screen-call .transcript { min-height: 80px; }
+  .screen-call .controls { flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; column-gap: 24px; }
+  .screen-call .hint { width: 100%; }
+}
+
+/* A very short frame: keep the samples and the Call button on screen. */
 @media (max-height: 520px) {
   .screen-start .avatar-lg, .screen-start .eyebrow { display: none; }
-  .screen-call .avatar, .pulse { display: none; }
-  .caller-face { min-height: 0; }
 }
 
 /* ---------- motion ---------- */

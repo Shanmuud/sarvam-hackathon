@@ -1,4 +1,5 @@
 """The one-click sample callers, in a real browser with no microphone. Run: E2E=1 pytest tests/e2e"""
+import json
 import os
 import pathlib
 
@@ -9,6 +10,7 @@ if os.environ.get("E2E") != "1":
 
 playwright_api = pytest.importorskip("playwright.sync_api", reason="Playwright is not installed")
 
+from server import sarvam  # noqa: E402
 from tests.e2e.test_demo_fakes import REPLY, base_url, browser, page, spy  # noqa: E402,F401
 
 expect = playwright_api.expect
@@ -94,3 +96,34 @@ def test_mock_mode_offers_no_sample_callers(page, base_url):
 
     expect(page.locator("#callButton")).to_be_visible()
     expect(page.locator("[data-scenario='kyc']")).to_be_hidden()
+
+
+LONG_REPLY = "సరే అండి, మీ మెసేజ్ ఓనర్‌కి చెప్తాను. దయచేసి మీ పేరు మరియు ఏ పని మీద కాల్ చేశారో చెప్పండి."
+
+
+# The demo draws the caller page about 470 and 540 pixels tall in these windows.
+@pytest.mark.parametrize("width, height", [(900, 620), (1280, 620)])
+def test_the_newest_subtitle_is_whole_in_a_small_demo_window(page, base_url, monkeypatch, width, height):
+    monkeypatch.setattr(sarvam, "chat", lambda messages: json.dumps({"reply": LONG_REPLY, "done": False}))
+    page.set_viewport_size({"width": width, "height": height})
+    page.goto(f"{base_url}/demo/")
+    caller = page.frame_locator("#callerFrame")
+
+    caller.locator("[data-scenario='kyc']").click()
+
+    expect(caller.locator("#transcript .line-agent span:not(.dots)")).to_have_count(2, timeout=30_000)
+    expect(caller.locator("#transcript .line").last).to_be_in_viewport(ratio=0.99)
+    for selector in ("#micButton", "#hangupButton"):
+        expect(caller.locator(selector)).to_be_in_viewport(ratio=0.99)
+
+
+@pytest.mark.parametrize("width, height", [(320, 568), (400, 500)])
+def test_the_call_buttons_stay_on_screen_on_a_very_small_phone(page, base_url, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    page.goto(f"{base_url}/caller/")
+
+    page.click("[data-scenario='kyc']")
+
+    expect(page.locator("#transcript .line-caller")).to_have_count(1, timeout=30_000)
+    for selector in ("#micButton", "#hangupButton", "#transcript .line >> nth=-1"):
+        expect(page.locator(selector)).to_be_in_viewport(ratio=0.99)
