@@ -101,7 +101,8 @@
     try {
       if (!samples[id]) {
         const response = await fetch(`/api/demo/tts-compare?sample=${id}`);
-        if (response.status === 404) compare.hidden = true;
+        // 404: no such endpoint. 503: the server has no latest model to compare against.
+        if (response.status === 404 || response.status === 503) compare.hidden = true;
         if (!response.ok) throw new Error(`tts-compare returned ${response.status}`);
         samples[id] = await response.json();
       }
@@ -236,7 +237,9 @@
     load();
   });
   $('restart').addEventListener('click', load);
-  window.addEventListener('resize', fit);
+  // Also when the rail under the phones grows or shrinks, not only when the window does.
+  const resized = new ResizeObserver(fit);
+  for (const slot of document.querySelectorAll('.slot')) resized.observe(slot);
 
   fit();
   load();

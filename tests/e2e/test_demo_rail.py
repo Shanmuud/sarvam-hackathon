@@ -91,11 +91,30 @@ def test_a_message_from_another_window_does_not_light_a_pill(page, base_url):
     expect(lit(page, "saaras")).to_have_attribute("data-lit", "false")
 
 
-def test_the_compare_panel_stays_hidden_on_404(page, base_url):
-    page.route(COMPARE, lambda route: route.fulfill(status=404, body="Not Found"))
+# 404: the endpoint is not there. 503: the latest model is not configured on the server.
+@pytest.mark.parametrize("status", [404, 503])
+def test_the_compare_panel_stays_hidden_without_a_comparison(page, base_url, status):
+    page.route(COMPARE, lambda route: route.fulfill(status=status, body="unavailable"))
 
     with page.expect_response(COMPARE):
         page.goto(f"{base_url}/demo/")
+
+    expect(page.locator("#compare")).to_be_hidden()
+
+
+@pytest.mark.parametrize("status", [404, 503])
+def test_the_compare_panel_goes_away_when_a_later_sample_is_unavailable(page, base_url, status):
+    def only_the_first(route):
+        if route.request.url.endswith("sample=hinglish"):
+            fake_compare(route)
+        else:
+            route.fulfill(status=status, body="unavailable")
+
+    page.route(COMPARE, only_the_first)
+    page.goto(f"{base_url}/demo/")
+    expect(page.locator("#compare")).to_be_visible()
+
+    page.click("[data-sample='telugu']")
 
     expect(page.locator("#compare")).to_be_hidden()
 
@@ -115,7 +134,27 @@ def test_the_compare_panel_offers_both_voices_for_each_sample(page, base_url):
     page.click("[data-sample='telugu']")
 
     expect(page.locator("#sampleText")).to_have_text("Sample line: telugu")
+    page.evaluate(
+        "() => { HTMLMediaElement.prototype.play = function () {"
+        " window.played = this.src.split(',')[0]; return Promise.resolve(); }; }"
+    )
     page.click("#playB")
+    assert page.evaluate("window.played") == "data:audio/wav;base64"
+
+
+@pytest.mark.parametrize("width, height", [(900, 620), (1100, 700)])
+def test_the_phones_make_room_when_the_compare_panel_appears(page, base_url, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    page.route(COMPARE, fake_compare)
+    page.goto(f"{base_url}/demo/")
+    expect(page.locator("#compare")).to_be_visible()
+    page.wait_for_timeout(500)
+
+    rail_top = page.locator(".rail").bounding_box()["y"]
+
+    for device in page.locator(".device").all():
+        box = device.bounding_box()
+        assert box["y"] + box["height"] <= rail_top + 1, "a phone covers the product rail"
 
 
 def test_mock_mode_does_not_call_the_compare_endpoint(page, base_url):
