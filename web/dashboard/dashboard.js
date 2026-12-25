@@ -12,7 +12,9 @@ const LANGUAGES = {
   pa: 'Punjabi', ta: 'Tamil', te: 'Telugu', ur: 'Urdu',
 };
 
-const VERDICTS = { genuine: 'Genuine', spam: 'Spam', scam: 'Scam' };
+// A verdict never calls a caller safe or genuine: it can only say that nothing was found.
+const VERDICTS = { genuine: 'No scam signals detected', spam: 'Spam', scam: 'Scam' };
+const SHORT_VERDICTS = { ...VERDICTS, genuine: 'No scam signals' };
 
 const SUMMARY_NOTES = {
   pending: 'Haan Ji is writing the summary',
@@ -41,7 +43,7 @@ const SEND_ERRORS = {
 // Live scam score: the meter turns amber at the first, red (with the banner) at the second.
 const RISK_CAUTION = 0.35;
 const RISK_ALERT = 0.7;
-const RISK_LEVELS = { low: 'Low risk', caution: 'Be careful', high: 'Likely scam' };
+const RISK_LEVELS = { low: 'No scam signals detected yet', caution: 'Be careful', high: 'Likely scam' };
 
 /* ---------- small helpers ---------- */
 
@@ -174,7 +176,7 @@ function confidenceBar(summary, verdict) {
 
   const wrap = el('div', 'confidence');
   const head = el('div', 'confidence-head');
-  head.append(el('span', '', 'Confidence'), el('strong', '', `${Math.round(conf[verdict] * 100)}% ${VERDICTS[verdict].toLowerCase()}`));
+  head.append(el('span', '', 'Confidence'), el('strong', '', `${Math.round(conf[verdict] * 100)}% ${SHORT_VERDICTS[verdict].toLowerCase()}`));
 
   const bar = el('div', 'bar');
   bar.setAttribute('aria-hidden', 'true');
@@ -183,7 +185,7 @@ function confidenceBar(summary, verdict) {
     const segment = el('span', `seg seg-${key}`);
     segment.style.width = `${conf[key] * 100}%`;
     bar.append(segment);
-    legend.append(el('span', `key key-${key}`, `${VERDICTS[key]} ${Math.round(conf[key] * 100)}%`));
+    legend.append(el('span', `key key-${key}`, `${SHORT_VERDICTS[key]} ${Math.round(conf[key] * 100)}%`));
   }
 
   wrap.append(head, bar, legend);
@@ -193,10 +195,12 @@ function confidenceBar(summary, verdict) {
 // When each unfinished summary was first seen, and which have waited too long.
 const pendingSince = new Map();
 const overdue = new Set();
+const retrying = new Set();
 
 // ready, pending, late, failed or empty. A server without summary_status only gives the summary.
 function summaryState(call) {
   if (verdictOf(call)) return 'ready';
+  if (retrying.has(call.call_id)) return 'pending'; // even while a poll still says "failed"
   const status = call.summary_status;
   if (status === 'empty' || status === 'failed') return status;
   if (status === 'ready') return 'failed';
@@ -217,15 +221,20 @@ function checkOverdue() {
 
 async function retrySummary(call) {
   const id = call.call_id;
-  pendingSince.delete(id);
-  overdue.delete(id);
-  upsert({ ...call, summary_status: 'pending' });
+  if (retrying.has(id)) return;
+  retrying.add(id);
+  paint();
   try {
-    upsert(await source.retrySummary(id));
+    const next = await source.retrySummary(id);
+    pendingSince.delete(id);
+    overdue.delete(id);
+    upsert(next);
   } catch (error) {
     console.warn('Could not retry the summary:', error.message);
     if (!hideIfMissing(error, 'retry')) toast('Could not retry. Please try again');
-    upsert({ ...(calls.get(id) || call), summary_status: 'failed' });
+  } finally {
+    retrying.delete(id);
+    paint();
   }
 }
 
@@ -347,11 +356,15 @@ function createRiskMeter() {
 
   const reason = el('p', 'risk-reason');
   box.append(head, meter, reason);
-  box.hidden = true;
 
   function update(risk) {
-    box.hidden = !risk;
-    if (!risk) return;
+    meter.hidden = !risk;
+    if (!risk) {
+      box.dataset.level = 'low';
+      value.textContent = RISK_LEVELS.low;
+      reason.textContent = '';
+      return;
+    }
     const level = riskLevel(risk.scam);
     const text = `${percent(risk.scam)} · ${RISK_LEVELS[level]}`;
     box.dataset.level = level;

@@ -5,6 +5,7 @@ the real app, so these tests say what the dashboard expects of them. No Sarvam c
 """
 import base64
 import copy
+import datetime
 import json
 import os
 import queue
@@ -28,6 +29,7 @@ from server.app import create_app  # noqa: E402
 expect = playwright_api.expect
 
 EVERYTHING = ("events", "hangup", "retry", "briefing")
+SMALL_PHONE = {"width": 375, "height": 667}
 SILENCE = base64.b64encode(b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00"
                            b"\x40\x1f\x00\x00\x40\x1f\x00\x00\x01\x00\x08\x00data\x00\x00\x00\x00").decode()
 
@@ -62,6 +64,7 @@ class Backend:
         self.streams: list[queue.Queue] = []
         self.gone: set[str] = set()  # features that are routed but answer 404
         self.failing: dict[str, int] = {}  # feature -> status to answer with
+        self.delays: dict[str, float] = {}  # feature -> seconds before answering
         self.closing = threading.Event()
 
     def check(self, feature: str) -> None:
@@ -139,6 +142,7 @@ def build_app(backend: Backend, data_dir, features) -> FastAPI:
     if "retry" in features:
         @app.post("/api/calls/{call_id}/summary/retry")
         def retry(call_id: str):
+            time.sleep(backend.delays.get("retry", 0))
             backend.check("retry")
             call = backend.find(call_id)
             call.update(make_call(call_id))
@@ -229,7 +233,7 @@ def height_of(locator) -> float:
 
 def test_mock_mode_replays_the_story_and_reaches_the_evidence_card(page, serve):
     backend, base_url = serve(features=())
-    page.clock.install()
+    page.clock.install(time=datetime.datetime(2026, 12, 26, 9, 30, tzinfo=datetime.timezone.utc))
     page.goto(f"{base_url}/dashboard/?mock=1")
     live = page.locator("#live .live-card")
     alert = page.locator("#alert")
@@ -264,7 +268,7 @@ def test_mock_mode_replays_the_story_and_reaches_the_evidence_card(page, serve):
     evidence = card.locator(".evidence")
     report = evidence.locator(".evidence-text")
     for part in ("Claims to be BlueDart courier 'Ramesh'", "Asked for an OTP to release a parcel",
-                 "Verdict: Scam", "mee phone ki OTP vachindi", "2026"):
+                 "Verdict: Scam", "mee phone ki OTP vachindi", "26 Dec 2026"):
         expect(report).to_contain_text(part)
     expect(evidence.get_by_role("link", name="Call 1930 cyber helpline")).to_have_attribute("href", "tel:1930")
     expect(evidence.get_by_role("link", name="Report on Sanchar Saathi (Chakshu)")).to_have_attribute(
@@ -318,7 +322,10 @@ def test_polling_takes_over_when_events_do_not_work(page, serve, broken):
     backend.put(make_call(status="live", verdict=None))
 
     expect(page.locator("#live .live-card")).to_be_visible(timeout=4_000)
+    expect(page.locator("#stream")).to_have_count(1)
     expect(page.locator("#stream")).to_be_hidden()
+    asked = any(r["path"] == "/api/events" for r in backend.requests)
+    assert asked == (broken == "answers 404"), "an endpoint the server does not list is never requested"
 
 
 def test_a_dropped_stream_falls_back_to_polling(page, serve):
@@ -424,6 +431,7 @@ def test_the_scam_warning_is_not_cut_off_on_a_phone(page, serve):
     call = make_call(status="live", verdict=None)
     call["live_risk"]["reason"] = "asks for a one time password, threatens a police case and rushes you " * 2
     backend.put(call)
+    page.set_viewport_size(SMALL_PHONE)
     open_dashboard(page, base_url)
 
     body = page.locator("#alert-body")
@@ -460,6 +468,22 @@ def test_retrying_a_failed_summary_shows_the_new_one(page, serve):
 
     item.locator(".retry").click()
 
+    expect(item.locator(".two-line")).to_have_text("A fake bank call.")
+    assert len(backend.posts("/summary/retry")) == 1
+
+
+def test_a_slow_retry_cannot_be_sent_twice_while_polling(page, serve):
+    backend, base_url = serve(features=("retry",))  # no events, so polling keeps reading "failed"
+    backend.delays["retry"] = 3.5
+    backend.put(make_call(verdict=None, summary_status="failed"))
+    open_dashboard(page, base_url)
+    item = open_history(page)
+
+    item.locator(".retry").click()
+    page.wait_for_timeout(2_200)  # past the next poll
+
+    assert item.locator(".retry").count() == 0, "the button came back while the retry was still running"
+    assert "writing the summary" in item.locator(".summary").text_content()
     expect(item.locator(".two-line")).to_have_text("A fake bank call.")
     assert len(backend.posts("/summary/retry")) == 1
 
@@ -559,6 +583,59 @@ def test_block_survives_a_reload(page, serve):
     expect(open_history(page).locator(".btn-block")).to_have_attribute("aria-pressed", "true")
 
 
+# ---------- never "safe", and never share an OTP ----------
+
+GREEN = "rgb(21, 128, 61)"
+SAFETY_LINE = "Never share a bank or UPI OTP or PIN on a call, whatever the score says."
+
+
+@pytest.mark.parametrize("scored", [True, False])
+def test_a_live_call_is_never_shown_as_genuine(page, serve, scored):
+    backend, base_url = serve()
+    call = make_call(status="live", verdict=None, scam=0.05)
+    if not scored:
+        call["live_risk"] = None
+    backend.put(call)
+    open_dashboard(page, base_url)
+
+    risk = page.locator("#live .risk")
+
+    expect(risk).to_contain_text("No scam signals detected yet")
+    assert risk.locator("strong").evaluate("node => getComputedStyle(node).color") != GREEN
+    assert risk.locator("strong").evaluate("node => getComputedStyle(node, '::before').content") != "none"
+    assert "genuine" not in page.locator("main").inner_text().lower()
+
+
+def test_a_genuine_verdict_says_no_scam_signals(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(verdict="genuine", scam=0.05))
+    open_dashboard(page, base_url)
+
+    item = open_history(page)
+
+    badge = item.locator(".row .verdict")
+    expect(badge).to_have_text("No scam signals detected")
+    assert badge.evaluate("node => getComputedStyle(node, '::before').content") != "none"
+    assert "genuine" not in item.inner_text().lower()
+
+
+def test_the_safety_line_is_always_on_screen(page, serve):
+    backend, base_url = serve()
+    for number in range(12):
+        backend.put(make_call(f"c{number}"))
+    page.set_viewport_size(SMALL_PHONE)
+    open_dashboard(page, base_url)
+    footer = page.get_by_role("contentinfo")
+    expect(footer).to_contain_text(SAFETY_LINE)
+
+    for offset in (0, 100_000):
+        page.mouse.wheel(0, offset)
+        page.wait_for_timeout(300)
+        expect(footer).to_be_in_viewport(ratio=0.99)
+    last = page.locator("#history .history-item").last.bounding_box()
+    assert last["y"] + last["height"] <= footer.bounding_box()["y"], "the footer hides the last call"
+
+
 # ---------- endpoints that are not there yet ----------
 
 def test_controls_are_hidden_when_the_server_lacks_the_endpoints(page, serve):
@@ -571,10 +648,10 @@ def test_controls_are_hidden_when_the_server_lacks_the_endpoints(page, serve):
     item = open_history(page)
 
     expect(page.locator("#alert")).to_be_visible()
-    expect(page.locator("#hangup")).to_be_hidden()
-    expect(page.locator("#hangup-note")).to_be_hidden()
-    expect(item.locator(".retry")).to_be_hidden()
-    expect(item.locator(".briefing")).to_be_hidden()
+    for control in (page.locator("#hangup"), page.locator("#hangup-note"),
+                    item.locator(".retry"), item.locator(".briefing")):
+        expect(control).to_have_count(1)
+        expect(control).to_be_hidden()
     assert console == []
 
 
@@ -636,7 +713,9 @@ def test_the_meter_is_still_with_reduced_motion_and_targets_are_large(page, serv
     backend.put(make_call(status="live", verdict=None))
     backend.put(make_call("old"))
     page.emulate_media(reduced_motion="reduce")
+    page.set_viewport_size(SMALL_PHONE)
     open_dashboard(page, base_url)
+    page.evaluate("document.getElementById('notify').hidden = false")  # the fullest top bar
 
     assert page.locator(".meter-fill").evaluate("node => getComputedStyle(node).transitionDuration") == "0s"
     item = open_history(page)

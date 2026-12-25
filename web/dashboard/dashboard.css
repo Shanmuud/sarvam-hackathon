@@ -35,9 +35,15 @@
 
 * { box-sizing: border-box; }
 
+html { scroll-padding-bottom: 5rem; } /* keyboard focus never ends up under the safety footer */
+
 [hidden] { display: none !important; }
 
 body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
   margin: 0;
   background: var(--bg);
   color: var(--ink);
@@ -173,12 +179,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* ---------- layout ---------- */
 
 .layout {
+  flex: 1 0 auto;
+  width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 22px;
   max-width: 1120px;
   margin: 0 auto;
-  padding: 16px 14px calc(40px + env(safe-area-inset-bottom));
+  padding: 16px 14px 40px;
 }
 
 .column { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
@@ -250,12 +258,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* ---------- live risk meter ---------- */
 
-.risk { margin-bottom: 12px; --tone: var(--genuine); }
+.risk { margin-bottom: 12px; --tone: var(--muted); } /* never green: the call is not over */
 .risk[data-level="caution"] { --tone: var(--spam); }
 .risk[data-level="high"] { --tone: var(--scam); }
-.risk-head { display: flex; justify-content: space-between; gap: 8px; font-size: var(--text-s); }
+.risk-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; font-size: var(--text-s); }
 .risk-head span { color: var(--muted); }
 .risk-head strong { color: var(--tone); }
+/* An icon beside the words, so colour is never the only signal. The "" is its spoken text. */
+.risk[data-level="low"] strong::before { content: "ⓘ "; content: "ⓘ " / ""; }
+.risk[data-level="caution"] strong::before { content: "! "; content: "! " / ""; }
+.risk[data-level="high"] strong::before { content: "⚠ "; content: "⚠ " / ""; }
 .meter { height: 12px; margin: 6px 0 4px; overflow: hidden; border-radius: 99px; background: var(--track); }
 .meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--tone); transition: width .6s ease, background-color .6s ease; }
 .risk-reason { min-height: 20px; font-size: var(--text-s); font-weight: 600; }
@@ -319,7 +331,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
   text-transform: uppercase;
 }
 
-.verdict.small { padding: 4px 0; width: 74px; flex: none; border-radius: 8px; background: var(--tone-soft); color: var(--tone); font-size: var(--text-xs); text-align: center; }
+[data-verdict="genuine"] .verdict::before { content: "✓ "; content: "✓ " / ""; }
+[data-verdict="spam"] .verdict::before { content: "✕ "; content: "✕ " / ""; }
+[data-verdict="scam"] .verdict::before { content: "⚠ "; content: "⚠ " / ""; }
+[data-verdict="pending"] .verdict::before { content: "… "; content: "… " / ""; }
+/* The longer label wraps, so it is set smaller and without capitals. */
+[data-verdict="genuine"] .verdict:not(.small) { font-size: var(--text-l); }
+[data-verdict="genuine"] .verdict { letter-spacing: 0; text-transform: none; }
+
+.verdict.small { padding: 4px; width: 6.5rem; flex: none; border-radius: 8px; background: var(--tone-soft); color: var(--tone); font-size: var(--text-xs); text-align: center; }
 
 .summary-card { padding: 16px; border-top: 6px solid var(--tone); animation: rise .45s ease-out; }
 .summary-card[data-verdict="scam"] { background: linear-gradient(var(--scam-soft), #fff 160px); box-shadow: 0 0 0 2px var(--scam), 0 12px 32px rgb(200 30 30 / 18%); }
@@ -403,12 +423,26 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .panel { padding: 14px; border-top: 1px solid var(--line); }
 .panel-title { margin: 18px 0 8px; color: var(--muted); font-size: var(--text-xs); letter-spacing: .08em; text-transform: uppercase; }
 
+/* ---------- safety footer ---------- */
+
+.safety {
+  position: sticky;
+  bottom: 0;
+  z-index: 9;
+  padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom));
+  background: var(--brand-dark);
+  color: #fff;
+  font-size: var(--text-s);
+  font-weight: 700;
+  text-align: center;
+}
+
 /* ---------- toast ---------- */
 
 .toast {
   position: fixed;
   left: 50%;
-  bottom: calc(20px + env(safe-area-inset-bottom));
+  bottom: calc(5rem + env(safe-area-inset-bottom));
   translate: -50% 0;
   width: max-content;
   max-width: calc(100vw - 32px);
