@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07151a">
+  <title>Haan Ji · Live demo</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d9488'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-family='system-ui,sans-serif' font-size='30' font-weight='700' fill='%23fff'%3EHJ%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/demo/tokens.css">
+  <link rel="stylesheet" href="/demo/demo.css">
+  <script src="/demo/demo.js" defer></script>
+</head>
+<body>
+  <header class="bar">
+    <a class="home" href="/"><span class="logo" aria-hidden="true">HJ</span> <span>Haan Ji</span></a>
+    <h1>The caller and your phone</h1>
+    <div class="controls">
+      <button id="mockSwitch" class="switch" type="button" role="switch" aria-checked="false" aria-describedby="note">
+        <span class="track" aria-hidden="true"></span>
+        <span>Mock mode: <span id="mockState" aria-hidden="true">Off</span></span>
+      </button>
+      <button id="restart" class="restart" type="button"><span aria-hidden="true">↻</span> Restart</button>
+    </div>
+  </header>
+
+  <noscript><p class="noscript">The demo needs JavaScript. Open the <a href="/caller/">caller</a> and the <a href="/dashboard/">dashboard</a> in two tabs instead.</p></noscript>
+
+  <main class="stage">
+    <section class="side side-caller" aria-labelledby="callerLabel">
+      <h2 id="callerLabel"><span aria-hidden="true">📞</span> Caller (scammer)</h2>
+      <div class="slot">
+        <div class="device">
+          <iframe id="callerFrame" data-src="/caller/" allow="autoplay; microphone" title="Caller's phone: the call with Haan Ji"></iframe>
+        </div>
+      </div>
+    </section>
+
+    <aside class="rail" aria-label="What is happening">
+      <ol class="pipeline">
+        <li><strong>Saaras</strong> hears the caller</li>
+        <li><strong>sarvam-105b</strong> decides what to say</li>
+        <li><strong>Bulbul</strong> speaks the reply</li>
+        <li><strong>Prism</strong> judges: Genuine, Spam or Scam</li>
+      </ol>
+      <p id="note" class="note" role="status"></p>
+    </aside>
+
+    <section class="side side-owner" aria-labelledby="ownerLabel">
+      <h2 id="ownerLabel"><span aria-hidden="true">📱</span> Your phone <span id="sampleTag" class="sample" hidden>Separate sample call</span></h2>
+      <div class="slot">
+        <div class="device">
+          <iframe id="ownerFrame" data-src="/dashboard/" title="Your phone: the Haan Ji dashboard"></iframe>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
