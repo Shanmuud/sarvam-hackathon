@@ -208,9 +208,11 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
 
 .note { min-height: 3rem; color: var(--muted); font-size: var(--text-s); text-align: center; }
 
-/* ---------- wide: everything fits in one window ---------- */
+/* ---------- wide: everything fits in one window ----------
+   Needs height too: a phone held sideways is wide, but must stack and scroll.
+   demo.js asks the first of these queries, so keep the two in step. */
 
-@media (min-width: 900px) {
+@media (min-width: 900px) and (min-height: 560px) {
   :root { --bezel: 8px; }
 
   body { height: 100vh; height: 100dvh; overflow: hidden; }
@@ -243,7 +245,7 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--teal); outline-
   .note { min-height: 1.3rem; }
 }
 
-@media (min-width: 1200px) {
+@media (min-width: 1200px) and (min-height: 560px) {
   .stage {
     grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);

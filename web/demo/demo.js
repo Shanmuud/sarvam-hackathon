@@ -13,7 +13,7 @@
   const ownerFrame = $('ownerFrame');
   const mockSwitch = $('mockSwitch');
   const note = $('note');
-  const wide = matchMedia('(min-width: 900px)');
+  const wide = matchMedia('(min-width: 900px) and (min-height: 560px)');
 
   let mock = new URLSearchParams(location.search).get('mock') === '1';
   let run = 0; // Goes up on every restart or takeover, which stops the older mock caller.
@@ -76,7 +76,7 @@
       run += 1;
       // A press on the mic ends its own recording. Anything else must release the mock's hold.
       const onMic = mic.contains(event.target)
-        && (event.type === 'pointerdown' || event.key === ' ' || event.key === 'Enter');
+        && (event.type === 'pointerdown' ? event.button === 0 : event.key === ' ' || event.key === 'Enter');
       if (holding && !onMic) press('pointercancel');
       say('You are the caller now. Press Restart to replay the mock call.');
     };

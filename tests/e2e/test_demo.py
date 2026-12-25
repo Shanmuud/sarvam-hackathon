@@ -135,3 +135,25 @@ def test_the_mock_call_leaves_keyboard_focus_on_the_demo_controls(page, base_url
     expect(phone(page)).to_have_attribute("data-state", "speaking", timeout=15_000)
 
     expect(page.locator("#mockSwitch")).to_be_focused()
+
+
+def test_right_clicking_the_mic_does_not_leave_the_mock_hold_recording(page, base_url):
+    open_mock_demo_while_the_caller_holds_the_mic(page, base_url)
+
+    page.frame_locator("#callerFrame").locator("#micButton").click(button="right")
+
+    expect(phone(page)).to_have_attribute("data-state", "ready", timeout=1_000)
+
+
+@pytest.mark.parametrize("width, height", [(915, 412), (1280, 430), (900, 500), (900, 560), (1280, 560)])
+def test_hang_up_can_be_reached_in_a_short_window(page, base_url, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    page.goto(f"{base_url}/demo/?mock=1")
+    hang_up = page.frame_locator("#callerFrame").locator("#hangupButton")
+    expect(hang_up).to_be_visible(timeout=15_000)
+
+    box = hang_up.bounding_box()
+    page.mouse.move(2, height / 2)  # Over the page itself, not a frame, as a user would scroll it.
+    page.mouse.wheel(0, max(0, box["y"] + box["height"] - height + 8))
+
+    expect(hang_up).to_be_in_viewport(ratio=0.99)  # A scaled frame rounds to 0.9999.
