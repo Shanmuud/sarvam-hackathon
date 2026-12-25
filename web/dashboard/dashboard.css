@@ -7,6 +7,7 @@
   --line: #dde7e5;
   --brand: #0d9488;
   --brand-dark: #0b3b37;
+  --track: #e8eeed;
   --genuine: #15803d;
   --genuine-soft: #e7f6ec;
   --spam: #b45309;
@@ -222,6 +223,33 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .dots::after { content: "…"; display: inline-block; animation: blink 1.2s infinite; }
 
+/* ---------- live risk meter ---------- */
+
+.risk { margin-bottom: 12px; --tone: var(--genuine); }
+.risk[data-level="caution"] { --tone: var(--spam); }
+.risk[data-level="high"] { --tone: var(--scam); }
+.risk-head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.risk-head span { color: var(--muted); }
+.risk-head strong { color: var(--tone); }
+.meter { height: 12px; margin: 6px 0 4px; overflow: hidden; border-radius: 99px; background: var(--track); }
+.meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--tone); transition: width .6s ease, background-color .6s ease; }
+.risk-reason { min-height: 20px; font-size: 14px; font-weight: 600; }
+
+/* ---------- takeover ---------- */
+
+.takeover { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.takeover-title { display: block; margin-bottom: 8px; color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.quick-replies { display: flex; flex-wrap: wrap; gap: 8px; }
+.quick-reply { min-height: 44px; padding: 8px 14px; border: 1px solid var(--brand); border-radius: 99px; background: var(--card); font-size: 13px; font-weight: 600; text-align: left; }
+.quick-reply.queued { background: var(--brand-dark); color: var(--card); }
+.quick-reply.queued::before { content: "✓ "; }
+.say { display: flex; gap: 8px; margin-top: 8px; }
+.say input { flex: 1; min-width: 0; min-height: 44px; padding: 0 14px; border: 1px solid var(--muted); border-radius: 12px; font: inherit; font-size: 16px; color: inherit; }
+.btn-send { min-width: 72px; min-height: 44px; border: 0; border-radius: 12px; background: var(--brand-dark); color: var(--card); font-weight: 700; }
+.takeover button:disabled { opacity: .55; cursor: progress; }
+.waiting p { margin-top: 8px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.undelivered { margin-bottom: 8px; color: var(--spam); font-size: 13px; }
+
 /* ---------- chat bubbles ---------- */
 
 .transcript {
@@ -239,6 +267,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .bubble { flex: none; max-width: 85%; padding: 8px 12px; border-radius: 16px; overflow-wrap: anywhere; animation: rise .25s ease-out; }
 .bubble.caller { align-self: flex-start; background: #eef1f4; border-bottom-left-radius: 5px; }
 .bubble.agent { align-self: flex-end; background: #d9f2ee; border-bottom-right-radius: 5px; }
+.bubble.owner { align-self: flex-end; background: var(--card); border: 1px dashed var(--brand); }
 .speaker { display: block; color: var(--muted); font-size: 11px; font-weight: 700; }
 
 /* Short transcripts sit at the bottom of the live box, like a chat app. */
@@ -281,7 +310,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .confidence-head { display: flex; justify-content: space-between; font-size: 13px; }
 .confidence-head span { color: var(--muted); }
 .confidence-head strong { color: var(--tone); }
-.bar { display: flex; height: 10px; margin: 6px 0; overflow: hidden; border-radius: 99px; background: #e8eeed; }
+.bar { display: flex; height: 10px; margin: 6px 0; overflow: hidden; border-radius: 99px; background: var(--track); }
 .seg-genuine, .key-genuine::before { background: var(--genuine); }
 .seg-spam, .key-spam::before { background: #d97706; }
 .seg-scam, .key-scam::before { background: var(--scam); }

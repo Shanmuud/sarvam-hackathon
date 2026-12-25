@@ -11,7 +11,10 @@ from server.app import create_app
 
 WAV = b"RIFF0000WAVEfake"
 WEBM = b"\x1a\x45\xdf\xa3fake-webm"
-CALL_KEYS = {"call_id", "started_at", "status", "language", "transcript", "summary"}
+CALL_KEYS = {
+    "call_id", "started_at", "status", "language", "transcript", "summary",
+    "live_risk", "pending_owner_messages",
+}
 
 
 class Response:
@@ -35,6 +38,11 @@ class FakeSarvam:
         self.prism_status = 200
         self.chat_status = 200
         self.stt_statuses = []
+        self.tts_status = 200
+        self.translate_status = 200
+        self.risk = {"genuine": 0.9, "spam": 0.06, "scam": 0.04}
+        self.flag = "none"
+        self.prism_body = None  # overrides the whole Prism answer
 
     def post(self, url, headers=None, timeout=None, json=None, files=None, data=None):
         path = url.removeprefix(sarvam.API)
@@ -42,18 +50,24 @@ class FakeSarvam:
         self.requests.append((path, json, files, data))
         if path == "/text-to-speech":
             audio = f"{json['target_language_code']}:{json['text']}".encode()
-            return Response(200, {"audios": [base64.b64encode(audio).decode()]})
+            return Response(self.tts_status, {"audios": [base64.b64encode(audio).decode()]})
+        if path == "/translate":
+            translated = f"<{json['target_language_code']}>{json['input']}"
+            return Response(self.translate_status, {"translated_text": translated})
         if path == "/speech-to-text":
             status = self.stt_statuses.pop(0) if self.stt_statuses else 200
             return Response(status, {"transcript": self.transcript, "language_code": self.language})
         if path == "/v2/systemone":
-            return Response(self.prism_status, {
-                "model": "sarvam-prism",
-                "answers": {"verdict": {
-                    "type": "choice", "choice": "genuine", "confidence": 0.9,
-                    "probabilities": {"genuine": 0.9, "spam": 0.06, "scam": 0.04},
-                }},
-            })
+            if self.prism_body is not None:
+                return Response(self.prism_status, self.prism_body)
+            answers = {"verdict": {
+                "type": "choice",
+                "choice": max(self.risk, key=self.risk.get),
+                "probabilities": self.risk,
+            }}
+            if "flag" in json["questions"]:
+                answers["flag"] = {"type": "choice", "choice": self.flag}
+            return Response(self.prism_status, {"model": "sarvam-prism", "answers": answers})
         if path == "/v1/chat/completions":
             system = json["messages"][0]["content"]
             if "You summarise" in system:
@@ -68,6 +82,9 @@ class FakeSarvam:
 
     def count(self, path):
         return sum(1 for request in self.requests if request[0] == path)
+
+    def bodies(self, path):
+        return [body for p, body, _, _ in self.requests if p == path]
 
 
 def _dumps(value):
@@ -236,3 +253,162 @@ def test_static_pages_and_cors(fake, tmp_path):
     assert client.get("/api/calls").json() == []
     r = client.get("/api/calls", headers={"Origin": "http://elsewhere.test"})
     assert r.headers["access-control-allow-origin"] == "*"
+
+
+def get_call(client, call_id):
+    return client.get(f"/api/calls/{call_id}").json()
+
+
+def send(client, call_id, text):
+    return client.post(f"/api/calls/{call_id}/owner_message", json={"text": text})
+
+
+def pending(client, call_id):
+    return [message["text"] for message in get_call(client, call_id)["pending_owner_messages"]]
+
+
+def test_live_risk_follows_each_turn(client, fake):
+    call_id = start(client)["call_id"]
+    assert get_call(client, call_id)["live_risk"] is None
+
+    say(client, call_id)
+    assert get_call(client, call_id)["live_risk"] == {
+        "genuine": 0.9, "spam": 0.06, "scam": 0.04, "reason": "no warning signs",
+    }
+
+    fake.risk, fake.flag = {"genuine": 0.05, "spam": 0.05, "scam": 0.9}, "otp"
+    say(client, call_id)
+    assert get_call(client, call_id)["live_risk"] == {
+        "genuine": 0.05, "spam": 0.05, "scam": 0.9, "reason": "asked for OTP, PIN or password",
+    }
+    assert fake.count("/v2/systemone") == 2
+
+
+@pytest.mark.parametrize("status, body", [
+    (500, None),
+    (200, {"answers": {}}),
+    (200, {"answers": {"verdict": "scam"}}),
+    (200, {"answers": {"verdict": {"choice": "scam", "probabilities": {}}}}),
+])
+def test_prism_failure_keeps_the_last_live_risk(client, fake, status, body):
+    call_id = start(client)["call_id"]
+    say(client, call_id)
+    before = get_call(client, call_id)["live_risk"]
+    fake.prism_status, fake.prism_body = status, body
+    assert say(client, call_id).status_code == 200
+    assert get_call(client, call_id)["live_risk"] == before
+
+
+def test_silent_turn_does_not_call_prism(client, fake):
+    fake.transcript = ""
+    call_id = start(client)["call_id"]
+    say(client, call_id)
+    assert fake.count("/v2/systemone") == 0
+    assert get_call(client, call_id)["live_risk"] is None
+
+
+def test_risky_call_makes_the_agent_verify(client, fake):
+    call_id = start(client)["call_id"]
+    say(client, call_id)
+    assert "verification question" not in fake.bodies("/v1/chat/completions")[-1]["messages"][0]["content"]
+
+    fake.risk, fake.flag = {"genuine": 0.4, "spam": 0.1, "scam": 0.5}, "money"
+    say(client, call_id)
+    system = fake.bodies("/v1/chat/completions")[-1]["messages"][0]["content"]
+    assert "verification question" in system and "asked for money" in system
+
+
+def test_owner_message_is_translated_and_spoken_on_the_next_turn(client, fake):
+    fake.language = "te-IN"
+    call_id = start(client)["call_id"]
+    queued = send(client, call_id, "  Call back in 1 hour  ")
+    assert queued.status_code == 200
+    assert [m["text"] for m in queued.json()["pending_owner_messages"]] == ["Call back in 1 hour"]
+
+    chats = fake.count("/v1/chat/completions")
+    body = say(client, call_id).json()
+    assert body["reply_text"] == "<te-IN>Call back in 1 hour"
+    assert base64.b64decode(body["reply_audio_b64"]).decode() == "te-IN:<te-IN>Call back in 1 hour"
+    assert body["done"] is False
+    assert fake.count("/v1/chat/completions") == chats
+    assert fake.bodies("/translate")[-1]["target_language_code"] == "te-IN"
+
+    call = get_call(client, call_id)
+    assert [line["role"] for line in call["transcript"]] == ["agent", "caller", "owner", "agent"]
+    assert call["transcript"][2]["text"] == "Call back in 1 hour"
+    assert call["transcript"][3]["text"] == "<te-IN>Call back in 1 hour"
+    assert call["pending_owner_messages"] == []
+
+    assert say(client, call_id).json()["reply_text"] == fake.reply["reply"]
+    assert fake.count("/translate") == 1
+    history = fake.bodies("/v1/chat/completions")[-1]["messages"][1:]
+    assert [m["role"] for m in history] == ["assistant", "user", "assistant", "user"]
+
+
+def test_queued_owner_messages_are_delivered_together(client, fake):
+    call_id = start(client)["call_id"]
+    send(client, call_id, "One")
+    send(client, call_id, "Two")
+    assert say(client, call_id).json()["reply_text"] == "<hi-IN>One <hi-IN>Two"
+    assert [line["role"] for line in get_call(client, call_id)["transcript"]] == [
+        "agent", "caller", "owner", "owner", "agent",
+    ]
+
+
+def test_owner_message_is_delivered_on_a_silent_turn(client, fake):
+    fake.transcript, fake.language = "", None
+    call_id = start(client)["call_id"]
+    send(client, call_id, "Hold on")
+    assert say(client, call_id).json()["reply_text"] == "<hi-IN>Hold on"
+    assert pending(client, call_id) == []
+
+
+def test_owner_message_on_the_last_turn_also_says_goodbye(client, fake):
+    call_id = start(client)["call_id"]
+    for _ in range(3):
+        say(client, call_id)
+    send(client, call_id, "Leave it with the guard")
+    body = say(client, call_id).json()
+    assert body["done"] is True
+    assert body["reply_text"] == f"<hi-IN>Leave it with the guard {agent.GOODBYE['hi-IN']}"
+
+
+def test_failed_translation_keeps_the_message_for_the_next_turn(client, fake):
+    call_id = start(client)["call_id"]
+    send(client, call_id, "Call later")
+    fake.translate_status = 500
+    body = say(client, call_id).json()
+    assert body["reply_text"] == fake.reply["reply"]
+    assert pending(client, call_id) == ["Call later"]
+
+    fake.translate_status = 200
+    assert say(client, call_id).json()["reply_text"] == "<hi-IN>Call later"
+    assert pending(client, call_id) == []
+
+
+def test_failed_turn_keeps_the_owner_message(client, fake):
+    call_id = start(client)["call_id"]
+    send(client, call_id, "Call later")
+    fake.tts_status = 500
+    assert say(client, call_id).status_code == 502
+    assert pending(client, call_id) == ["Call later"]
+
+
+def test_owner_lines_are_summarised_but_not_judged(client, fake):
+    call_id = start(client)["call_id"]
+    send(client, call_id, "Not interested")
+    say(client, call_id)
+    client.post(f"/api/calls/{call_id}/end")
+    assert all("owner:" not in body["state"] for body in fake.bodies("/v2/systemone"))
+    write_up = [b for b in fake.bodies("/v1/chat/completions") if "You summarise" in b["messages"][0]["content"]]
+    assert "owner: Not interested" in write_up[-1]["messages"][1]["content"]
+
+
+def test_owner_message_errors(client, fake):
+    assert send(client, "nope", "hello").status_code == 404
+    call_id = start(client)["call_id"]
+    assert send(client, call_id, "   ").status_code == 400
+    assert send(client, call_id, "x" * 501).status_code == 422
+    assert [send(client, call_id, "hi").status_code for _ in range(4)] == [200, 200, 200, 429]
+    client.post(f"/api/calls/{call_id}/end")
+    assert send(client, call_id, "hi").status_code == 409

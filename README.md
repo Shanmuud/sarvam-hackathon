@@ -4,6 +4,12 @@
 
 An AI agent that answers your missed calls, talks to the caller in their language (Hindi, Telugu, English, code-mixed), finds out who they are and what they want, and tags the call **Genuine**, **Spam** or **Scam** with a two-line summary.
 
+While the call is still going, the owner can:
+
+- **Watch the risk.** After every caller turn Sarvam Prism scores the transcript so far. The dashboard shows a meter with a one-line reason, raises the scam alert as soon as the score reaches 70%, and the agent starts asking verification questions once the call looks risky.
+- **Step in.** Tap a quick reply or type a message. The agent's next reply is that message, translated into the caller's language with Sarvam Translate and spoken aloud.
+
+
 Sarvam Year-End Hackathon, track 05.
 
 ## Setup
@@ -19,7 +25,7 @@ uvicorn server.app:app
 ```
 
 - Caller page: <http://127.0.0.1:8000/caller>
-- Owner dashboard: <http://127.0.0.1:8000/dashboard>
+- Owner dashboard: <http://127.0.0.1:8000/dashboard> (add `?mock=1` for a scripted demo that needs no key)
 
 Run one server process (no `--workers`): call state lives in memory, mirrored to `server/data/calls.json`. Set `HAANJI_DATA_DIR` to move it.
 
@@ -37,7 +43,8 @@ pytest
 |---|---|---|
 | Saaras v4 (speech-to-text) | `POST /speech-to-text` | Transcribes each caller turn and detects the language |
 | sarvam-105b (chat) | `POST /v1/chat/completions` | Holds the conversation, writes who / what / two-line summary, backup judge |
-| Sarvam Prism (Decisions API) | `POST /v2/systemone` | Genuine / spam / scam verdict with probabilities |
+| Sarvam Prism (Decisions API) | `POST /v2/systemone` | Live scam risk and its reason on every turn; final genuine / spam / scam verdict with probabilities |
+| Sarvam Translate (Mayura v1) | `POST /translate` | Puts the owner's message into the caller's language |
 | Bulbul v3 (text-to-speech) | `POST /text-to-speech` | Speaks the agent's replies, cached by text and language |
 
 ## API contract
@@ -46,6 +53,7 @@ pytest
 |---|---|---|
 | `POST /api/calls` | none | `{call_id, reply_text, reply_audio_b64, language}` (greeting: "Haan ji, kaun bol raha hai?") |
 | `POST /api/calls/{id}/turn` | multipart field `audio` (webm/opus or wav, up to 30 s) | `{caller_text, language, reply_text, reply_audio_b64, done}` |
+| `POST /api/calls/{id}/owner_message` | JSON `{text}`, up to 500 characters | `call` |
 | `POST /api/calls/{id}/end` | none | `call` |
 | `GET /api/calls` | none | `[call]`, newest first |
 | `GET /api/calls/{id}` | none | `call` |
@@ -53,13 +61,17 @@ pytest
 ```
 call = {
   call_id, started_at, status: "live" | "ended", language,
-  transcript: [{role: "agent" | "caller", text, ts}],
+  transcript: [{role: "agent" | "caller" | "owner", text, ts}],
+  live_risk: null | {genuine, spam, scam, reason},
+  pending_owner_messages: [{text, ts}],
   summary: null | {who, what, verdict: "genuine" | "spam" | "scam",
                    confidence: {genuine, spam, scam}, two_line}
 }
 ```
 
+- `live_risk` is `null` until the first caller turn with words. If Prism fails, the last value stays and the turn carries on.
+- `owner_message` queues the message and waits for any turn in progress. The next turn's `reply_text` is the translated message, and the transcript gets an `owner` line (as typed) followed by the `agent` line (as spoken). If translation fails, the agent replies as usual and the message stays in `pending_owner_messages` for the next turn. A message still pending when the call ends was never delivered.
 - `reply_audio_b64` is a base64 wav. `language` is a BCP-47 code such as `hi-IN`. `started_at` and `ts` are ISO 8601 UTC.
 - `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then returns the call with its summary, waiting until it is ready.
 - `summary` is `null` while the call is live, briefly after `done` while it is being written, if the caller never said anything, or if Sarvam failed. In the last case, call `/end` again to retry.
-- Errors: `404` unknown call, `409` turn on an ended call, `400`/`413` empty or oversized audio, `502` a Sarvam call failed (the turn was not saved, so it can be retried).
+- Errors: `404` unknown call, `409` turn or owner message on an ended call, `400`/`413` empty or oversized audio, `400`/`422` empty or too long owner message, `429` three owner messages already waiting, `502` a Sarvam call failed (the turn was not saved, so it can be retried).

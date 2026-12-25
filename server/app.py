@@ -9,6 +9,7 @@ from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, Uplo
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from server import agent, sarvam
 from server.store import Store
@@ -18,6 +19,12 @@ log = logging.getLogger("haanji")
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
+MAX_OWNER_CHARS = 500
+MAX_PENDING_MESSAGES = 3  # keeps one spoken reply within Bulbul's text limit
+
+
+class OwnerMessage(BaseModel):
+    text: str = Field(max_length=MAX_OWNER_CHARS)
 
 
 def _now() -> str:
@@ -67,6 +74,8 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             "language": language,
             "transcript": [_line("agent", agent.GREETING)],
             "summary": None,
+            "live_risk": None,
+            "pending_owner_messages": [],
         }
         store.save(call)
         return {
@@ -93,16 +102,36 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             caller_text, detected = sarvam.stt(data)
             language = agent.speakable(detected, call["language"])
             transcript = list(call["transcript"])
+            previous = call.get("live_risk")
+            risk = previous
             if caller_text:
                 transcript.append(_line("caller", caller_text))
-                reply, done = agent.respond(transcript, language)
+                risk = agent.assess(transcript) or previous
             else:
                 language = call["language"]
+
+            pending = call.get("pending_owner_messages", [])
+            relayed = agent.relay([m["text"] for m in pending], language) if pending else None
+            if relayed:
+                # The owner's message is the reply, word for word.
+                transcript += [{"role": "owner", **m} for m in pending]
+                pending = []
+                reply, done = relayed, agent.is_last_turn(transcript)
+                if done:
+                    reply = f"{reply} {agent.GOODBYE.get(language, agent.GOODBYE['en-IN'])}"
+            elif caller_text:
+                warning = ""
+                if agent.is_risky(risk, previous):
+                    warning = risk["reason"] or "possible scam"
+                reply, done = agent.respond(transcript, language, warning)
+            else:
                 reply, done = agent.REPEAT.get(language, agent.REPEAT["en-IN"]), False
             reply_audio = sarvam.tts(reply, language, store.tts_dir)
 
             # Saved only now, so a failed Sarvam call leaves the turn safe to retry.
             call["language"] = language
+            call["live_risk"] = risk
+            call["pending_owner_messages"] = pending
             call["transcript"] = transcript + [_line("agent", reply)]
             if done:
                 call["status"] = "ended"
@@ -118,6 +147,24 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             "reply_audio_b64": reply_audio,
             "done": done,
         }
+
+    @app.post("/api/calls/{call_id}/owner_message")
+    def owner_message(call_id: str, message: OwnerMessage):
+        require(call_id)
+        text = message.text.strip()
+        if not text:
+            raise HTTPException(400, "Empty message")
+        # Waits for a turn in progress, whose save would otherwise drop the message.
+        with store.lock(call_id):
+            call = require(call_id)
+            if call["status"] != "live":
+                raise HTTPException(409, "Call has ended")
+            queue = call.setdefault("pending_owner_messages", [])
+            if len(queue) >= MAX_PENDING_MESSAGES:
+                raise HTTPException(429, "Too many messages waiting")
+            queue.append({"text": text, "ts": _now()})
+            store.save(call)
+            return call
 
     @app.post("/api/calls/{call_id}/end")
     def end_call(call_id: str):

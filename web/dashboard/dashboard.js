@@ -11,6 +11,20 @@ const LANGUAGES = {
 
 const VERDICTS = { genuine: 'Genuine', spam: 'Spam', scam: 'Scam' };
 
+const SPEAKERS = { agent: 'Haan Ji', caller: 'Caller', owner: 'You' };
+
+const QUICK_REPLIES = [
+  'Leave it with the security guard',
+  'Call back in 1 hour',
+  "Not interested, please don't call again",
+];
+const MAX_MESSAGE_CHARS = 500;
+
+// Live scam score: the meter turns amber at the first, red (with the banner) at the second.
+const RISK_CAUTION = 0.35;
+const RISK_ALERT = 0.7;
+const RISK_LEVELS = { low: 'Low risk', caution: 'Be careful', high: 'Likely scam' };
+
 /* ---------- small helpers ---------- */
 
 const $ = (id) => document.getElementById(id);
@@ -142,6 +156,10 @@ function summaryBody(call) {
     return body;
   }
 
+  for (const { text } of call.pending_owner_messages || []) {
+    body.append(el('p', 'undelivered', `Not delivered before the call ended: ${text}`));
+  }
+
   const { two_line: twoLine, who, what } = call.summary;
   if (twoLine) body.append(el('p', 'two-line', twoLine));
 
@@ -167,13 +185,18 @@ function createTranscript() {
     let changed = false;
 
     messages.forEach((message, i) => {
-      const role = message.role === 'agent' ? 'agent' : 'caller';
+      const role = SPEAKERS[message.role] ? message.role : 'caller';
       let bubble = box.children[i];
       if (!bubble) {
-        bubble = el('div', `bubble ${role}`);
-        bubble.append(el('span', 'speaker', role === 'agent' ? 'Haan Ji' : 'Caller'), el('p'));
+        bubble = el('div');
+        bubble.append(el('span', 'speaker'), el('p'));
         box.append(bubble);
         changed = true;
+      }
+      if (bubble.dataset.role !== role) {
+        bubble.dataset.role = role;
+        bubble.className = `bubble ${role}`;
+        bubble.firstElementChild.textContent = SPEAKERS[role];
       }
       const text = bubble.lastElementChild;
       if (text.textContent !== message.text) {
@@ -190,6 +213,125 @@ function createTranscript() {
 }
 
 const signature = (call) => JSON.stringify([call.status, call.summary]);
+
+/* ---------- live risk and takeover ---------- */
+
+function riskLevel(scam) {
+  if (scam >= RISK_ALERT) return 'high';
+  return scam >= RISK_CAUTION ? 'caution' : 'low';
+}
+
+const percent = (value) => `${Math.round(Math.min(1, Math.max(0, Number(value) || 0)) * 100)}%`;
+
+function createRiskMeter() {
+  const box = el('div', 'risk');
+  const head = el('div', 'risk-head');
+  const value = el('strong');
+  head.append(el('span', '', 'Live scam risk'), value);
+
+  const meter = el('div', 'meter');
+  meter.setAttribute('role', 'meter');
+  meter.setAttribute('aria-label', 'Live scam risk');
+  meter.setAttribute('aria-valuemin', '0');
+  meter.setAttribute('aria-valuemax', '100');
+  const fill = el('span', 'meter-fill');
+  meter.append(fill);
+
+  const reason = el('p', 'risk-reason');
+  box.append(head, meter, reason);
+  box.hidden = true;
+
+  function update(risk) {
+    box.hidden = !risk;
+    if (!risk) return;
+    const level = riskLevel(risk.scam);
+    const text = `${percent(risk.scam)} · ${RISK_LEVELS[level]}`;
+    box.dataset.level = level;
+    value.textContent = text;
+    fill.style.width = percent(risk.scam);
+    reason.textContent = risk.reason || '';
+    meter.setAttribute('aria-valuenow', String(Math.round(risk.scam * 100)));
+    meter.setAttribute('aria-valuetext', [text, risk.reason].filter(Boolean).join(', '));
+  }
+
+  return { el: box, update };
+}
+
+// Built once per live card, so typed text survives the polling.
+function createTakeover(callId, onSent) {
+  const box = el('div', 'takeover');
+  const waiting = el('div', 'waiting');
+  waiting.setAttribute('role', 'status');
+  const chips = el('div', 'quick-replies');
+  const form = el('form', 'say');
+
+  const label = el('label', 'takeover-title', 'Tell the caller');
+  const input = el('input');
+  input.id = `say-${callId}`;
+  label.htmlFor = input.id;
+  input.type = 'text';
+  input.maxLength = MAX_MESSAGE_CHARS;
+  input.placeholder = 'Type a message';
+  input.autocomplete = 'off';
+  const submit = el('button', 'btn-send', 'Send');
+  submit.type = 'submit';
+  form.append(input, submit);
+
+  const buttons = [submit];
+  let sending = false;
+
+  async function send(text) {
+    if (sending || !text) return false;
+    sending = true;
+    buttons.forEach((button) => { button.disabled = true; });
+    try {
+      // The server answers after any turn in progress, so this can take a few seconds.
+      const call = await sendOwnerMessage(callId, text);
+      toast('Haan Ji will say it in the caller’s language');
+      onSent(call);
+      return true;
+    } catch (error) {
+      console.warn('Could not send the message:', error.message);
+      toast(error.status === 409 ? 'The call has already ended'
+        : error.status === 429 ? 'Wait until your earlier messages are spoken'
+          : 'Could not send. Please try again');
+      return false;
+    } finally {
+      sending = false;
+      buttons.forEach((button) => { button.disabled = false; });
+    }
+  }
+
+  const replies = QUICK_REPLIES.map((text) => {
+    const chip = el('button', 'quick-reply', text);
+    chip.type = 'button';
+    chip.addEventListener('click', () => send(text));
+    buttons.push(chip);
+    chips.append(chip);
+    return { chip, text };
+  });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (await send(text) && input.value.trim() === text) input.value = '';
+  });
+
+  box.append(label, chips, form, waiting);
+
+  let seen;
+  function update(pending = []) {
+    const next = JSON.stringify(pending);
+    if (seen === next) return;
+    seen = next;
+    waiting.replaceChildren(...pending.map(({ text }) => el('p', '', `Waiting to tell the caller: ${text}`)));
+    for (const { chip, text } of replies) {
+      chip.classList.toggle('queued', pending.some((message) => message.text === text));
+    }
+  }
+
+  return { el: box, update };
+}
 
 /* ---------- the three kinds of card ---------- */
 
@@ -210,10 +352,12 @@ function liveCard(call) {
     wave.append(stick);
   }
 
+  const meter = createRiskMeter();
   const transcript = createTranscript();
   transcript.el.setAttribute('aria-live', 'polite');
   const turn = el('p', 'turn');
-  card.append(head, title, wave, transcript.el, turn);
+  const takeover = createTakeover(call.call_id, (next) => update(next));
+  card.append(head, title, wave, meter.el, transcript.el, turn, takeover.el);
 
   function tick() {
     timer.textContent = formatElapsed(call.started_at);
@@ -226,7 +370,9 @@ function liveCard(call) {
     const last = call.transcript?.at(-1);
     turn.textContent = !last ? 'Picking up' : last.role === 'agent' ? 'Caller is speaking' : 'Haan Ji is replying';
     turn.append(el('span', 'dots'));
+    meter.update(call.live_risk);
     transcript.update(call.transcript);
+    takeover.update(call.pending_owner_messages);
     tick();
   }
 
@@ -370,15 +516,16 @@ function setStatus(state, label) {
 let knownScams = null;
 let alertCallId = null;
 
+// A live call alerts on its risk score, a finished one on its verdict.
+function isScam(call) {
+  return call.status === 'live' ? call.live_risk?.scam >= RISK_ALERT : verdictOf(call) === 'scam';
+}
+
 function checkForScams(calls) {
-  const scams = calls.filter((c) => verdictOf(c) === 'scam');
-  // The first load only records old scams, so they do not alert again.
-  if (!knownScams) {
-    knownScams = new Set(scams.map((c) => c.call_id));
-    return;
-  }
-  for (const call of scams) {
-    if (knownScams.has(call.call_id)) continue;
+  // The first load records finished scams, so they do not alert again. A live one still does.
+  knownScams ??= new Set(calls.filter((c) => c.status !== 'live' && isScam(c)).map((c) => c.call_id));
+  for (const call of calls) {
+    if (!isScam(call) || knownScams.has(call.call_id)) continue;
     knownScams.add(call.call_id);
     raiseAlert(call);
   }
@@ -386,13 +533,17 @@ function checkForScams(calls) {
 
 function raiseAlert(call) {
   alertCallId = call.call_id;
-  const message = call.summary.two_line || call.summary.what || 'Do not share any codes or money.';
+  const live = call.status === 'live';
+  const message = live
+    ? `On the line now: ${call.live_risk.reason || 'suspicious caller'}. Do not share any codes or money.`
+    : call.summary.two_line || call.summary.what || 'Do not share any codes or money.';
+  $('alert-title').textContent = live ? 'Likely scam call in progress' : 'Scam call detected';
   $('alert-body').textContent = message;
   $('alert').hidden = false;
 
   if ('Notification' in window && Notification.permission === 'granted') {
     try {
-      new Notification('Haan Ji: scam call detected', { body: message, tag: call.call_id });
+      new Notification(`Haan Ji: ${$('alert-title').textContent.toLowerCase()}`, { body: message, tag: call.call_id });
     } catch {
       // Some mobile browsers only allow notifications from a service worker.
     }
@@ -435,11 +586,28 @@ function createMock() {
     [12.5, agent('I see. What do you need from the owner?')],
     [15, caller('మీ ఫోన్‌కి ఒక OTP వస్తుంది. ఆ ఆరు అంకెలు వెంటనే చెప్పండి.')],
     [18, agent('క్షమించండి, OTP ఎవరికీ చెప్పము. Parcel కోసం ఫోన్‌లో OTP అవసరం లేదు.')],
-    [21, caller('Tell me the OTP now, or a police case will be filed in your name!')],
-    [23.5, agent('OTP ఇవ్వడం కుదరదు. ఈ కాల్ గురించి యజమానికి చెప్తాను. ధన్యవాదాలు.')],
+    [25, caller('Tell me the OTP now, or a police case will be filed in your name!')],
+    [28, agent('OTP ఇవ్వడం కుదరదు. ఈ కాల్ గురించి యజమానికి చెప్తాను. ధన్యవాదాలు.')],
   ];
-  const ENDS_AT = 25.5;
-  const SUMMARY_AT = 27;
+  // [second, scam score, reason], one per caller turn.
+  const risks = [
+    [3.5, 0.12, 'no warning signs'],
+    [9.5, 0.46, 'threatens or rushes'],
+    [15, 0.86, 'asked for OTP, PIN or password'],
+    [25, 0.97, 'threatens or rushes'],
+  ];
+  // If no chip has been pressed by now, the demo presses one itself.
+  const AUTO_REPLY_AT = 21;
+  const ENDS_AT = 40;
+  const SUMMARY_AT = 42;
+
+  // The demo has no translator: typed messages are spoken as written.
+  const translations = {
+    [QUICK_REPLIES[0]]: 'దయచేసి దాన్ని సెక్యూరిటీ గార్డ్ దగ్గర పెట్టండి.',
+    [QUICK_REPLIES[1]]: 'ఒక గంట తర్వాత మళ్ళీ కాల్ చేయండి.',
+    [QUICK_REPLIES[2]]: 'మాకు ఆసక్తి లేదు, దయచేసి మళ్ళీ కాల్ చేయకండి.',
+  };
+  const sent = [];
 
   const history = [
     {
@@ -506,17 +674,45 @@ function createMock() {
     two_line: 'Fake courier asked for your OTP and threatened you.\nHaan Ji refused. Do not call back or share any code.',
   };
 
-  return async () => {
-    const elapsed = (Date.now() - start) / 1000;
-    const call = {
+  const elapsedSeconds = () => (Date.now() - start) / 1000;
+
+  function courierCall() {
+    const elapsed = elapsedSeconds();
+    if (elapsed >= AUTO_REPLY_AT && !sent.length) sent.push({ text: QUICK_REPLIES[2], time: AUTO_REPLY_AT });
+
+    // Like the server: the next agent line after a message is that message, translated.
+    const waiting = [...sent];
+    const transcript = [];
+    for (const [t, message] of script.filter(([t]) => t <= elapsed)) {
+      const due = message.role === 'agent' ? waiting.filter((m) => m.time < t) : [];
+      if (!due.length) {
+        transcript.push({ ...message, ts: at(t) });
+        continue;
+      }
+      waiting.splice(0, due.length);
+      for (const m of due) transcript.push({ role: 'owner', text: m.text, ts: at(m.time) });
+      transcript.push({ ...agent(due.map((m) => translations[m.text] || m.text).join(' ')), ts: at(t) });
+    }
+
+    const risk = risks.findLast(([t]) => t <= elapsed);
+    return {
       call_id: 'mock-courier',
       started_at: at(0),
       status: elapsed < ENDS_AT ? 'live' : 'ended',
       language: 'te-IN',
-      transcript: script.filter(([t]) => t <= elapsed).map(([t, m]) => ({ ...m, ts: at(t) })),
+      transcript,
+      live_risk: risk ? { genuine: (1 - risk[1]) * 0.8, spam: (1 - risk[1]) * 0.2, scam: risk[1], reason: risk[2] } : null,
+      pending_owner_messages: waiting.map(({ text, time }) => ({ text, ts: at(time) })),
       summary: elapsed < SUMMARY_AT ? null : scamSummary,
     };
-    return [call, ...history];
+  }
+
+  return {
+    getCalls: async () => [courierCall(), ...history],
+    sendOwnerMessage: async (callId, text) => {
+      sent.push({ text, time: elapsedSeconds() });
+      return courierCall();
+    },
   };
 }
 
@@ -528,7 +724,22 @@ async function fetchCalls() {
   return response.json();
 }
 
-const getCalls = MOCK ? createMock() : fetchCalls;
+async function postOwnerMessage(callId, text) {
+  const response = await fetch(`/api/calls/${encodeURIComponent(callId)}/owner_message`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+    signal: AbortSignal.timeout(60000),
+  });
+  if (!response.ok) {
+    throw Object.assign(new Error(`owner_message returned ${response.status}`), { status: response.status });
+  }
+  return response.json();
+}
+
+const { getCalls, sendOwnerMessage } = MOCK
+  ? createMock()
+  : { getCalls: fetchCalls, sendOwnerMessage: postOwnerMessage };
 
 async function poll() {
   try {
