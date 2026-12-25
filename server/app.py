@@ -44,14 +44,37 @@ def _owner_line(message: dict, **extra) -> dict:
     return {"role": "owner", "text": message["text"], "ts": message["ts"], **extra}
 
 
+def _backfill(call: dict) -> bool:
+    """Fill in what an older or interrupted record lacks. True if it changed."""
+    ended = call.get("status") == "ended"
+    status = call.get("summary_status")
+    if status is not None and not (ended and status == "pending"):
+        return False
+    if call.get("summary"):
+        status = "ready"
+    elif not ended:
+        status = "pending"
+    else:
+        # Nothing is writing it any more: say so, so it can be retried.
+        status = "failed" if agent.heard_caller(call.get("transcript", [])) else "empty"
+    call["summary_status"] = status
+    call.setdefault("ended_by", None)
+    call.setdefault("hangup_requested", False)
+    return True
+
+
 def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB_DIR) -> FastAPI:
     app = FastAPI(title="Haan Ji")
     store = Store(data_dir or os.environ.get("HAANJI_DATA_DIR") or ROOT / "server" / "data")
+    for stored in store.list():
+        if _backfill(stored):
+            store.save(stored)
     limiter = security.CallLimiter(
         int(os.environ.get("HAANJI_MAX_CALLS_PER_IP_HOUR") or 10),
         int(os.environ.get("HAANJI_MAX_CALLS_PER_DAY") or 150),
         [_timestamp(call["started_at"]) for call in store.list() if call.get("started_at")],
     )
+    app.add_middleware(security.NoStore)
     app.add_middleware(security.OwnerGate, token=os.environ.get("HAANJI_OWNER_TOKEN"))
     # Added after the gate so it wraps it: preflights need no token and a 401 stays readable.
     origins = [o.strip().rstrip("/") for o in os.environ.get("HAANJI_ALLOWED_ORIGINS", "").split(",")]
@@ -74,15 +97,25 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             raise HTTPException(404, "No such call")
         return call
 
-    def finish(call_id: str) -> dict:
+    def finish(call_id: str, ended_by: str | None = None) -> dict:
         """End the call and summarise it. Safe to repeat; retries a summary that failed."""
         with store.lock(call_id):
             call = require(call_id)
-            if call["status"] == "ended" and call["summary"] is not None:
-                return call
-            call["status"] = "ended"
+            if call["status"] == "ended":
+                if call["summary_status"] in ("ready", "empty"):
+                    return call
+            else:
+                call["status"], call["ended_by"] = "ended", ended_by
+            call["summary_status"] = "pending"
             store.save(call)
-            call["summary"] = agent.summarise(call["transcript"])
+            if not agent.heard_caller(call["transcript"]):
+                call["summary_status"] = "empty"
+            else:
+                try:
+                    call["summary"] = agent.summarise(call["transcript"])
+                except Exception:  # whatever went wrong, the summary must not stay pending
+                    log.exception("Summary crashed")
+                call["summary_status"] = "ready" if call["summary"] else "failed"
             store.save(call)
             return call
 
@@ -102,6 +135,9 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             "summary": None,
             "live_risk": None,
             "pending_owner_messages": [],
+            "summary_status": "pending",
+            "ended_by": None,
+            "hangup_requested": False,
         }
         store.save(call)
         return {
@@ -128,19 +164,23 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             caller_text, detected = sarvam.stt(data)
             language = agent.speakable(detected, call["language"])
             transcript = list(call["transcript"])
+            hang_up = call.get("hangup_requested")
             previous = call.get("live_risk")
             if previous and previous.get("scam") is None:
                 previous = None  # a repaired calls.json holds null where it had NaN
             risk = previous
             if caller_text:
                 transcript.append(_line("caller", caller_text))
-                risk = agent.assess(transcript) or previous
+                if not hang_up:
+                    risk = agent.assess(transcript) or previous
             else:
                 language = call["language"]
 
             pending = call.get("pending_owner_messages", [])
             # After a failure the oldest goes alone, so one bad message cannot sink the others.
             batch = pending[:1] if pending and pending[0].get("attempts") else pending
+            if hang_up:
+                batch = []  # nothing but the warning is said; queued messages stay undelivered
             translations = agent.relay([m["text"] for m in batch], language)
             sent = [(m, said) for m, said in zip(batch, translations) if said]
             unsent = [m for m, said in zip(batch, translations) if not said]
@@ -158,7 +198,11 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
                     # A message Bulbul will not speak must not fail every later turn.
                     log.warning("Owner message not spoken: %s", e)
                     sent, unsent = [], batch
-            if not sent:
+            if hang_up:
+                reply, done = agent.hangup_warning(language), True
+                reply_audio = sarvam.tts(reply, language, store.tts_dir)
+                call["ended_by"] = "owner"
+            elif not sent:
                 if caller_text:
                     warning = ""
                     if agent.is_risky(risk, previous):
@@ -218,6 +262,23 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
     @app.post("/api/calls/{call_id}/end")
     def end_call(call_id: str):
         require(call_id)
+        return finish(call_id, ended_by="caller")
+
+    @app.post("/api/calls/{call_id}/hangup")
+    def hang_up_call(call_id: str):
+        require(call_id)
+        with store.lock(call_id):
+            call = require(call_id)
+            if call["status"] != "live":
+                raise HTTPException(409, "Call has ended")
+            call["hangup_requested"] = True
+            store.save(call)
+            return call
+
+    @app.post("/api/calls/{call_id}/summary/retry")
+    def retry_summary(call_id: str):
+        if require(call_id)["status"] != "ended":
+            raise HTTPException(409, "Call is still live")
         return finish(call_id)
 
     @app.get("/api/calls")

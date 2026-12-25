@@ -79,6 +79,8 @@ In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `p
 | `POST /api/calls/{id}/turn` | multipart field `audio` (webm/opus or wav, up to 30 s) | `{caller_text, language, reply_text, reply_audio_b64, done}` |
 | `POST /api/calls/{id}/owner_message` | JSON `{text}`, up to 500 characters | `call` |
 | `POST /api/calls/{id}/end` | none | `call` |
+| `POST /api/calls/{id}/hangup` | `{}` | `call` (owner). The caller's next turn is answered with a warning in their language and `done: true` |
+| `POST /api/calls/{id}/summary/retry` | none | `call`, with the summary written again if it had failed |
 | `GET /api/calls` | none | `[call]`, newest first |
 | `GET /api/calls/{id}` | none | `call` |
 
@@ -89,7 +91,10 @@ call = {
   live_risk: null | {genuine, spam, scam, reason},
   pending_owner_messages: [{text, ts}],
   summary: null | {who, what, verdict: "genuine" | "spam" | "scam",
-                   confidence: {genuine, spam, scam}, two_line}
+                   confidence: {genuine, spam, scam}, two_line},
+  summary_status: "pending" | "ready" | "empty" | "failed",
+  ended_by: "owner" | "caller" | null,   // null while live, and when the agent said goodbye
+  hangup_requested: bool
 }
 ```
 
@@ -97,5 +102,6 @@ call = {
 - `owner_message` queues the message and waits for any turn in progress. The next turn's `reply_text` is the translated message, and the transcript gets an `owner` line (as typed) followed by the `agent` line (as spoken). If translating or speaking it fails, the agent replies as usual and the message is retried on the next turn, at most twice. After that it leaves the queue and appears in the transcript as an `owner` line with `failed: true`; it was never spoken. A message still pending when the call ends was never delivered either.
 - `reply_audio_b64` is a base64 wav. `language` is a BCP-47 code such as `hi-IN`. `started_at` and `ts` are ISO 8601 UTC.
 - `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then returns the call with its summary, waiting until it is ready.
-- `summary` is `null` while the call is live, briefly after `done` while it is being written, if the caller never said anything, or if Sarvam failed. In the last case, call `/end` again to retry.
-- Errors: `404` unknown call, `409` turn or owner message on an ended call, `400`/`413` empty or oversized audio, `400`/`422` empty or too long owner message, `429` three owner messages already waiting, `502` a Sarvam call failed (the turn was not saved, so it can be retried).
+- `summary` is `null` unless `summary_status` is `ready`. `pending`: the call is live or the summary is being written. `empty`: the caller never said anything. `failed`: writing it went wrong or was interrupted by a restart; use `/summary/retry` (or `/end` again).
+- `GET` responses under `/api/calls` carry `Cache-Control: no-store`.
+- Errors: `404` unknown call, `409` turn, owner message or hang-up on an ended call (and summary retry on a live one), `400`/`413` empty or oversized audio, `400`/`422` empty or too long owner message, `429` three owner messages already waiting, `502` a Sarvam call failed (the turn was not saved, so it can be retried).

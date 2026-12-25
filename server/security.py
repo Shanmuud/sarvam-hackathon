@@ -59,6 +59,27 @@ class OwnerGate:
         await response(scope, receive, send)
 
 
+class NoStore:
+    """Transcripts must not be kept by browsers or proxies."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "GET":
+            return await self.app(scope, receive, send)
+        path = _route_path(scope)
+        if not (path == "/api/calls" or path.startswith("/api/calls/")):
+            return await self.app(scope, receive, send)
+
+        async def send_uncached(message):
+            if message["type"] == "http.response.start":
+                message["headers"] = [*message.get("headers", []), (b"cache-control", b"no-store")]
+            await send(message)
+
+        await self.app(scope, receive, send_uncached)
+
+
 class CallLimiter:
     """New calls spend credits: so many per address per hour, so many in all per day.
 

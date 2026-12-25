@@ -31,6 +31,13 @@ REPEAT = {
     "en-IN": "Sorry, I didn't catch that. Could you say it again?",
 }
 
+# Spoken when the owner hangs up on the caller. Other languages are translated from English.
+HANGUP_WARNING = {
+    "en-IN": "Please don't call again. Banks and police never ask for an OTP on the phone. This call has been reported.",
+    "hi-IN": "कृपया दोबारा कॉल न करें। बैंक और पुलिस फ़ोन पर कभी OTP नहीं माँगते। इस कॉल की रिपोर्ट कर दी गई है।",
+    "te-IN": "దయచేసి మళ్ళీ కాల్ చేయకండి. బ్యాంక్ మరియు పోలీసులు ఫోన్‌లో ఎప్పుడూ OTP అడగరు. ఈ కాల్ రిపోర్ట్ చేయబడింది.",
+}
+
 SYSTEM_PROMPT = """You are Haan Ji, an AI agent answering a missed call for the phone's owner, who is busy.
 Your only job: find out who is calling and why.
 
@@ -124,6 +131,20 @@ def respond(transcript: list[dict], language: str, warning: str = "") -> tuple[s
             raise sarvam.SarvamError("chat: reply missing")
         reply = GOODBYE.get(language, GOODBYE["en-IN"])
     return reply.strip(), last_turn or data.get("done") is True
+
+
+def hangup_warning(language: str) -> str:
+    if language in HANGUP_WARNING:
+        return HANGUP_WARNING[language]
+    try:
+        return sarvam.translate(HANGUP_WARNING["en-IN"], language)
+    except sarvam.SarvamError as e:
+        log.warning("Hang-up warning not translated: %s", e)
+        return HANGUP_WARNING["en-IN"]
+
+
+def heard_caller(transcript: list[dict]) -> bool:
+    return any(line["role"] == "caller" for line in transcript)
 
 
 def relay(messages: list[str], language: str) -> list[str | None]:
@@ -263,7 +284,7 @@ def _judge(conversation: str) -> tuple[str, dict]:
 
 def summarise(transcript: list[dict]) -> dict | None:
     """The call summary, or None if the caller never spoke or Sarvam is unavailable."""
-    if not any(line["role"] == "caller" for line in transcript):
+    if not heard_caller(transcript):
         return None
     conversation = _as_text(transcript)
     try:

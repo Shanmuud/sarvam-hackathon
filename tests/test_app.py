@@ -15,7 +15,7 @@ WAV = b"RIFF0000WAVEfake"
 WEBM = b"\x1a\x45\xdf\xa3fake-webm"
 CALL_KEYS = {
     "call_id", "started_at", "status", "language", "transcript", "summary",
-    "live_risk", "pending_owner_messages",
+    "live_risk", "pending_owner_messages", "summary_status", "ended_by", "hangup_requested",
 }
 
 
