@@ -1,9 +1,13 @@
 """Calls held in memory and mirrored to a JSON file."""
 import copy
 import json
+import logging
 import os
 import pathlib
 import threading
+from typing import Callable
+
+log = logging.getLogger("haanji")
 
 
 class Store:
@@ -15,6 +19,7 @@ class Store:
         self._call_locks: dict[str, threading.Lock] = {}
         self._busy_locks: dict[str, threading.Lock] = {}
         self._calls: dict[str, dict] = {}  # insertion order = oldest first
+        self._listeners: list[Callable[[str], None]] = []
         if self.path.exists():
             try:
                 text = self.path.read_text(encoding="utf-8")
@@ -36,6 +41,15 @@ class Store:
         with self._lock:
             return self._busy_locks.setdefault(call_id, threading.Lock())
 
+    def subscribe(self, listener: Callable[[str], None]) -> None:
+        """listener gets the JSON of every call as it is saved. It must not block."""
+        with self._lock:
+            self._listeners.append(listener)
+
+    def unsubscribe(self, listener: Callable[[str], None]) -> None:
+        with self._lock:
+            self._listeners.remove(listener)
+
     def get(self, call_id: str) -> dict | None:
         with self._lock:
             return copy.deepcopy(self._calls.get(call_id))
@@ -55,3 +69,13 @@ class Store:
             tmp = self.path.with_suffix(".json.tmp")
             tmp.write_text(text, encoding="utf-8")
             os.replace(tmp, self.path)
+            if self._listeners:
+                self._publish(json.dumps(call, ensure_ascii=False, allow_nan=False))
+
+    def _publish(self, data: str) -> None:
+        # Under the lock, so that readers hear of changes in the order they were made.
+        for listener in self._listeners:
+            try:
+                listener(data)
+            except Exception:  # a reader that has gone must not break saving
+                log.warning("Could not tell a listener about a call", exc_info=True)

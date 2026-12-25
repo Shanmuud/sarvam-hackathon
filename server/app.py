@@ -7,11 +7,11 @@ from datetime import datetime
 
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from server import agent, sarvam, security
+from server import agent, events, sarvam, security
 from server.store import Store
 from server.turns import Calls, line, now
 
@@ -158,6 +158,14 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
         if calls.require(call_id)["status"] != "ended":
             raise HTTPException(409, "Call is still live")
         return calls.finish(call_id)
+
+    @app.get("/api/events")
+    async def call_events():
+        return StreamingResponse(
+            events.stream(store),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @app.get("/api/calls")
     def list_calls():

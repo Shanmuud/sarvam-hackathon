@@ -248,6 +248,30 @@ FLAGS = {
     "threat": ("Threatens arrest or a blocked account, or demands urgent action.", "threatens or rushes"),
     "official": ("Claims to be from a bank, police, government or company without proof.", "unverified official claim"),
     "sales": ("Sells a loan, insurance, offer or service.", "sales pitch"),
+    "isolation": (
+        "Says to keep the call secret, to lock the door, or to stay alone on a video call.",
+        "told to keep it secret",
+    ),
+    "remote_apk": (
+        "Asks to install AnyDesk, TeamViewer or an .apk file, or to share the screen.",
+        "asked to install a remote-access app",
+    ),
+    "ussd_forward": (
+        "Asks to dial a code such as *401# or *21* that forwards calls.",
+        "asked to dial a call-forwarding code",
+    ),
+    "safe_custody": (
+        "Asks to break a fixed deposit or move savings to an 'RBI safe custody' or verification account.",
+        "asked to move money to a 'safe' account",
+    ),
+    "pin_receive": (
+        "Says to enter a UPI PIN or scan a code in order to receive money.",
+        "asked to enter a PIN to receive money",
+    ),
+    "contraband_parcel": (
+        "Says customs or police hold a parcel with drugs, passports or other illegal items in the person's name.",
+        "claims a parcel holds contraband",
+    ),
     "none": ("Nothing suspicious so far.", "no warning signs"),
 }
 FLAG_INSTRUCTIONS = "Which warning sign from the caller is the most serious so far?"

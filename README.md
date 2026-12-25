@@ -21,13 +21,13 @@ python -m venv .venv
 .venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # then set SARVAM_API_KEY
-uvicorn server.app:app
+uvicorn server.app:app --timeout-graceful-shutdown 2
 ```
 
 - Caller page: <http://127.0.0.1:8000/caller>
 - Owner dashboard: <http://127.0.0.1:8000/dashboard> (add `?mock=1` for a scripted demo that needs no key)
 
-Run one server process (no `--workers`): call state lives in memory, mirrored to `server/data/calls.json`. Set `HAANJI_DATA_DIR` to move it.
+`--timeout-graceful-shutdown` lets the server stop while a dashboard is still listening to `/api/events`. Run one server process (no `--workers`): call state lives in memory, mirrored to `server/data/calls.json`. Set `HAANJI_DATA_DIR` to move it.
 
 ### Security settings
 
@@ -82,6 +82,7 @@ In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `p
 | `POST /api/calls/{id}/end` | none | `call` |
 | `POST /api/calls/{id}/hangup` | `{}` | `call` (owner). The caller's next turn is answered with a warning in their language and `done: true` |
 | `POST /api/calls/{id}/summary/retry` | none | `call`, with the summary written again if it had failed |
+| `GET /api/events` | none (`?token=` when an owner token is set) | Server-Sent Events: `event: call` with `data: <call>` on every change, and a comment every 15 s of quiet |
 | `GET /api/calls` | none | `[call]`, newest first |
 | `GET /api/calls/{id}` | none | `call` |
 
@@ -104,6 +105,7 @@ call = {
 - Prism runs alongside the reply, so its score makes the agent careful from the next turn. For the current turn, a local keyword check (OTP, PIN, AnyDesk, `*401#`, "kisi ko mat batana", …) does that.
 - `owner_message` queues the message and returns at once, also during a turn. The next turn's `reply_text` is the message in the caller's language (translated unless it is visibly in it already), and the transcript gets an `owner` line (as typed) followed by the `agent` line (as spoken). If translating or speaking it fails, the agent replies as usual and the message is retried on the next turn, at most twice. After that it leaves the queue and appears in the transcript as an `owner` line with `failed: true`; it was never spoken. A message still pending when the call ends was never delivered either.
 - `reply_audio_b64` is a base64 wav. `language` is a BCP-47 code such as `hi-IN`. `started_at` and `ts` are ISO 8601 UTC.
+- `live_risk.reason` names the most serious sign Prism sees: OTP/PIN, money, identity details, threats, an unproven official claim, a sales pitch, secrecy or isolation, a remote-access app, a call-forwarding code, a "safe custody" account, entering a PIN to receive money, or a contraband parcel.
 - `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then returns the call with its summary, waiting until it is ready.
 - `summary` is `null` unless `summary_status` is `ready`. `pending`: the call is live or the summary is being written. `empty`: the caller never said anything. `failed`: writing it went wrong or was interrupted by a restart; use `/summary/retry` (or `/end` again).
 - `GET` responses under `/api/calls` carry `Cache-Control: no-store`.
