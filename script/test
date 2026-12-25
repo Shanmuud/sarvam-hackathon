@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The suite never spends Sarvam credits; real mode is run by hand (see README).
+unset E2E E2E_REAL_SARVAM
+
 ./script/test_fast
 
 # Full verbose pytest run when tests/ exists
@@ -11,6 +14,13 @@ fi
 
 if [ -d tests ]; then
   "$PY_BIN" -m pytest -v
+fi
+
+# Browser end-to-end test, Sarvam faked
+if "$PY_BIN" -c "import playwright.sync_api" >/dev/null 2>&1; then
+  E2E=1 PYTHONIOENCODING=utf-8 "$PY_BIN" -m pytest tests/e2e -v -s -rs
+else
+  echo "SKIP e2e: Playwright is not installed (pip install -r requirements-dev.txt)"
 fi
 
 echo "test (full): OK"
