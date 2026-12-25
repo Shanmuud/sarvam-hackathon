@@ -14,12 +14,14 @@
 <body>
   <div id="alert" class="alert" role="alert" hidden>
     <div class="alert-inner">
-      <span class="alert-icon" aria-hidden="true">!</span>
-      <div class="alert-text">
-        <strong id="alert-title">Scam call detected</strong>
-        <span id="alert-body"></span>
+      <div class="alert-head">
+        <span class="alert-icon" aria-hidden="true">!</span>
+        <button id="alert-close" class="alert-close" type="button" aria-label="Dismiss alert">×</button>
+        <div class="alert-text">
+          <strong id="alert-title">Scam call detected</strong>
+          <span id="alert-body"></span>
+        </div>
       </div>
-      <button id="alert-close" class="alert-close" type="button" aria-label="Dismiss alert">×</button>
       <div class="alert-actions">
         <button id="hangup" class="alert-hangup hangup-control" type="button" aria-describedby="hangup-note">Warn &amp; hang up</button>
         <button id="alert-view" class="alert-view" type="button">View</button>

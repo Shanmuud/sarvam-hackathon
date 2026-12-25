@@ -438,6 +438,7 @@ def test_the_scam_warning_is_not_cut_off_on_a_phone(page, serve):
     body = page.locator("#alert-body")
     expect(body).to_contain_text("Do not share any codes or money.")
     assert body.evaluate("node => node.scrollHeight <= node.clientHeight + 1")
+    assert page.locator(".alert-head").evaluate("node => node.scrollHeight <= node.clientHeight + 1")
     for button in ("#hangup", "#alert-view", "#alert-close"):
         assert height_of(page.locator(button)) >= 48
 
@@ -518,6 +519,51 @@ def test_a_failure_after_the_alert_was_dismissed_is_not_silent(page, serve):
     expect(page.locator("#live .hangup-failure")).to_contain_text("Could not hang up")
     expect(page.locator("#alert")).to_be_visible()
     expect(page.locator("#hangup-error")).to_contain_text("Could not hang up")
+
+
+@pytest.mark.parametrize("status", [409, 500])
+def test_a_failure_that_arrives_after_the_call_ended_raises_no_alert(page, serve, status):
+    backend, base_url = serve()
+    backend.failing["hangup"] = status
+    backend.delays["hangup"] = 1.0
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+    page.wait_for_timeout(2_000)  # no more polling: nothing but events redraws the page
+
+    page.locator("#hangup").click()
+    backend.push(make_call(status="ended", ended_by="caller"))  # the caller got there first
+    expect(page.locator("#alert")).to_be_hidden()
+    page.wait_for_timeout(1_800)  # the failure has arrived by now
+
+    expect(page.locator("#alert")).to_be_hidden()
+
+
+def test_hang_up_stays_in_view_with_text_twice_the_size(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    page.set_viewport_size(SMALL_PHONE)
+    open_dashboard(page, base_url)
+    expect(page.locator("#alert")).to_be_visible()
+
+    page.add_style_tag(content="html { font-size: 200% }")
+    page.wait_for_timeout(500)
+
+    alert = page.locator("#alert").bounding_box()
+    button = page.locator("#hangup").bounding_box()
+    assert button["y"] >= alert["y"] and button["y"] + button["height"] <= alert["y"] + alert["height"] + 1
+    assert alert["height"] <= SMALL_PHONE["height"] * 0.6 + 1
+    assert page.locator(".alert-text").bounding_box()["width"] >= 300, "the words need the full width"
+    words = page.locator(".alert-head").bounding_box()
+    title = page.locator("#alert-title").bounding_box()
+    assert title["y"] >= words["y"] and title["y"] + title["height"] <= words["y"] + words["height"], (
+        "the warning's title must be readable without scrolling")
+    assert height_of(page.locator("#hangup")) <= 100, "one or two lines, not a column of words"
+    close = page.locator("#alert-close").bounding_box()
+    assert close["y"] + close["height"] <= words["y"] + words["height"], "dismiss must be in view too"
+    body = page.locator("#alert-body").bounding_box()
+    assert body["y"] + 24 <= words["y"] + words["height"], "the advice starts in view, so it reads as scrollable"
+    assert height_of(page.locator("#alert-close")) == 48
 
 
 def test_the_card_keeps_hang_up_when_the_score_dips(page, serve):

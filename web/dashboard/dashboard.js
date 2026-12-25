@@ -499,8 +499,9 @@ async function warnAndHangUp(id) {
     if (!hideIfMissing(error, 'hangup')) {
       hangupErrors.set(id, error.status === 409
         ? 'The call has already ended.' : 'Could not hang up. Please try again.');
-      // A dismissed banner comes back: nobody should think the call was ended.
-      if (alertLive && alertCallId === id) $('alert').hidden = false;
+      // A dismissed banner comes back, so nobody thinks the call was ended. Not once it has.
+      const goingOn = error.status !== 409 && calls.get(id)?.status === 'live';
+      if (goingOn && alertLive && alertCallId === id) $('alert').hidden = false;
     }
     paintHangups();
   }

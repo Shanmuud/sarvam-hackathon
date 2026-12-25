@@ -129,23 +129,32 @@ button { font: inherit; color: inherit; cursor: pointer; }
   position: sticky;
   top: 0;
   z-index: 10;
-  max-height: 60vh;
-  max-height: 60dvh;
-  overflow-y: auto;
+  container-type: inline-size;
   background: var(--scam);
   color: #fff;
   box-shadow: 0 8px 24px rgb(200 30 30 / 35%);
   animation: drop .35s ease-out;
 }
 
+/* The words scroll if they must, the buttons never: they stay on screen at any text size. */
 .alert-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 1120px;
+  max-height: 60vh;
+  max-height: 60dvh;
+  margin: 0 auto;
+  padding: var(--space-3) var(--space-4);
+}
+
+.alert-head {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: start;
   gap: var(--space-2) var(--space-3);
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: var(--space-3) var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .alert-icon {
@@ -162,23 +171,37 @@ button { font: inherit; color: inherit; cursor: pointer; }
   animation: ring 1.2s ease-in-out 3;
 }
 
-.alert-text { min-width: 0; overflow-wrap: anywhere; }
+.alert-text { min-width: 0; overflow-wrap: break-word; }
 .alert-text strong { display: block; font-size: var(--text-l); }
 .alert-text span { display: block; font-size: var(--text-s); }
 
 .alert button { border: 0; border-radius: 99px; font-weight: 700; }
 .alert :focus-visible { outline-color: #fff; } /* the teal ring is lost on red */
-.alert .alert-close { width: var(--touch); height: var(--touch); background: transparent; color: #fff; font-size: 1.5rem; line-height: 1; }
-.alert-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.alert-hangup, .alert-view { min-height: var(--touch); padding: var(--space-2) var(--space-4); background: #fff; }
+/* In px: a bigger text size must not let the icon and close button squeeze the words. */
+.alert .alert-close { grid-column: 3; grid-row: 1; width: 48px; height: 48px; background: transparent; color: #fff; font-size: 24px; line-height: 1; }
+.alert-actions { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.alert-hangup, .alert-view { min-height: 48px; padding: var(--space-2) var(--space-4); background: #fff; }
 .alert .alert-hangup, .alert .alert-view { color: var(--scam); }
-.alert-hangup { flex: 1 1 12rem; max-width: 20rem; font-size: var(--text-l); }
+.alert-hangup { flex: 1 1 0; min-width: 0; max-width: 20rem; font-size: var(--text-l); }
 .alert-actions p { flex: 1 0 100%; font-size: var(--text-s); }
 #hangup-error { font-weight: 700; }
 .alert [aria-disabled="true"] { opacity: .85; } /* "Ending the call…" must stay readable */
 
 @media (min-width: 600px) {
-  .alert-actions { grid-column: 2 / -1; }
+  .alert-actions { padding-left: calc(34px + var(--space-3)); } /* in line with the words */
+}
+
+/* Narrow for this text size: the words take the full width and wrap round the close button,
+   and hang up gets a row of its own so it stays on one or two lines. */
+@container (max-width: 20rem) {
+  .alert-inner { gap: 6px; padding: 8px 16px; }
+  .alert-actions { gap: 6px; }
+  .alert-head { display: block; }
+  .alert-icon { display: none; }
+  .alert .alert-close { float: right; }
+  .alert-hangup { flex: 1 1 100%; max-width: none; padding-inline: var(--space-1); }
+  .alert-view { padding-block: 0; }
+  .alert-actions p { font-size: var(--text-xs); }
 }
 
 /* ---------- layout ---------- */
