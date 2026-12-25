@@ -13,6 +13,9 @@ if ! command -v "$PY_BIN" >/dev/null 2>&1; then
   PY_BIN="python3"
 fi
 
+# Fail if a private value from .env is tracked or staged (prints paths only)
+"$PY_BIN" script/leak_guard.py
+
 mapfile -t PY_FILES < <(find . -maxdepth 4 -name '*.py' -not -path './.git/*' -not -path './.venv/*' -not -path './venv/*' -not -path '*/__pycache__/*')
 if [ "${#PY_FILES[@]}" -gt 0 ]; then
   "$PY_BIN" -m py_compile "${PY_FILES[@]}"
