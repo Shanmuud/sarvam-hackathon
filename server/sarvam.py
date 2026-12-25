@@ -1,6 +1,7 @@
 """Thin HTTP client for the Sarvam APIs this app uses."""
 import base64
 import hashlib
+import json as jsonlib
 import logging
 import os
 import pathlib
@@ -17,10 +18,20 @@ API = "https://api.sarvam.ai"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 CHAT_MODEL = "sarvam-105b"
+LIVE_CHAT_MODEL = "sarvam-105b-conversations"  # tuned for real-time dialogue, no reasoning
 TTS_MODEL = "bulbul:v3"
 STT_MODEL = "saaras:v4"
 DECISION_MODEL = "sarvam-prism"
 TRANSLATE_MODEL = "mayura:v1"
+# Words Saaras should listen for: missing one of these matters most.
+SCAM_KEYTERMS = [
+    "OTP", "UPI PIN", "CVV", "KYC", "AnyDesk", "TeamViewer", "APK", "screen share", "Aadhaar",
+    "PAN card", "digital arrest", "safe custody account", "customs", "CBI", "RBI",
+]
+
+# One session, so that each request does not open its own TLS connection.
+_session = requests.Session()
+_session.mount("https://", requests.adapters.HTTPAdapter(pool_maxsize=32))
 
 
 class SarvamError(Exception):
@@ -48,7 +59,7 @@ def api_key() -> str:
 def _post(path: str, timeout: float = 60, **kwargs) -> dict:
     headers = {"api-subscription-key": api_key()}
     try:
-        r = requests.post(f"{API}{path}", headers=headers, timeout=timeout, **kwargs)
+        r = _session.post(f"{API}{path}", headers=headers, timeout=timeout, **kwargs)
     except requests.RequestException as e:
         raise SarvamError(f"{path}: {type(e).__name__}") from None
     if r.status_code >= 400:
@@ -59,11 +70,11 @@ def _post(path: str, timeout: float = 60, **kwargs) -> dict:
         raise SarvamError(f"{path}: response was not JSON") from None
 
 
-def chat(messages: list[dict]) -> str:
-    data = _post(
-        "/v1/chat/completions",
-        json={"model": CHAT_MODEL, "messages": messages, "reasoning_effort": None},
-    )
+def chat(messages: list[dict], model: str = CHAT_MODEL) -> str:
+    body = {"model": model, "messages": messages}
+    if model == CHAT_MODEL:
+        body["reasoning_effort"] = None  # sarvam-105b reasons unless told not to
+    data = _post("/v1/chat/completions", json=body)
     try:
         content = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
@@ -184,7 +195,7 @@ def _transcribe(audio: bytes) -> dict:
     return _post(
         "/speech-to-text",
         files={"file": (name, audio, mime)},
-        data={"model": STT_MODEL, "mode": "codemix"},
+        data={"model": STT_MODEL, "mode": "codemix", "keyterms": jsonlib.dumps(SCAM_KEYTERMS)},
     )
 
 

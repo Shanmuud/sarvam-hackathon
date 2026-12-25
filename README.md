@@ -65,8 +65,9 @@ In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `p
 
 | Product | API | Job in Haan Ji |
 |---|---|---|
-| Saaras v4 (speech-to-text) | `POST /speech-to-text` | Transcribes each caller turn and detects the language |
-| sarvam-105b (chat) | `POST /v1/chat/completions` | Holds the conversation, writes who / what / two-line summary, backup judge |
+| Saaras v4 (speech-to-text) | `POST /speech-to-text` | Transcribes each caller turn and detects the language, with scam words passed as `keyterms` |
+| sarvam-105b-conversations (chat) | `POST /v1/chat/completions` | Holds the conversation |
+| sarvam-105b (chat) | `POST /v1/chat/completions` | Writes who / what / two-line summary, backup judge |
 | Sarvam Prism (Decisions API) | `POST /v2/systemone` | Live scam risk and its reason on every turn; final genuine / spam / scam verdict with probabilities |
 | Sarvam Translate (Mayura v1) | `POST /translate` | Puts the owner's message into the caller's language |
 | Bulbul v3 (text-to-speech) | `POST /text-to-speech` | Speaks the agent's replies, cached by text and language |
@@ -98,8 +99,10 @@ call = {
 }
 ```
 
+- The caller's words are in the transcript as soon as speech-to-text finishes, and `live_risk` as soon as Prism does, both before the reply is ready. If the turn then fails, the line is removed again.
 - `live_risk` is `null` until the first caller turn with words. If Prism fails, the last value stays and the turn carries on.
-- `owner_message` queues the message and waits for any turn in progress. The next turn's `reply_text` is the translated message, and the transcript gets an `owner` line (as typed) followed by the `agent` line (as spoken). If translating or speaking it fails, the agent replies as usual and the message is retried on the next turn, at most twice. After that it leaves the queue and appears in the transcript as an `owner` line with `failed: true`; it was never spoken. A message still pending when the call ends was never delivered either.
+- Prism runs alongside the reply, so its score makes the agent careful from the next turn. For the current turn, a local keyword check (OTP, PIN, AnyDesk, `*401#`, "kisi ko mat batana", …) does that.
+- `owner_message` queues the message and returns at once, also during a turn. The next turn's `reply_text` is the message in the caller's language (translated unless it is visibly in it already), and the transcript gets an `owner` line (as typed) followed by the `agent` line (as spoken). If translating or speaking it fails, the agent replies as usual and the message is retried on the next turn, at most twice. After that it leaves the queue and appears in the transcript as an `owner` line with `failed: true`; it was never spoken. A message still pending when the call ends was never delivered either.
 - `reply_audio_b64` is a base64 wav. `language` is a BCP-47 code such as `hi-IN`. `started_at` and `ts` are ISO 8601 UTC.
 - `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then returns the call with its summary, waiting until it is ready.
 - `summary` is `null` unless `summary_status` is `ready`. `pending`: the call is live or the summary is being written. `empty`: the caller never said anything. `failed`: writing it went wrong or was interrupted by a restart; use `/summary/retry` (or `/end` again).

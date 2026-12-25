@@ -3,10 +3,14 @@ import json
 import logging
 import math
 import re
+from concurrent.futures import ThreadPoolExecutor
 
 from server import sarvam
 
 log = logging.getLogger("haanji")
+
+# For Sarvam requests that can run side by side. A job here must not wait on another job here.
+POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix="haanji")
 
 GREETING = "Haan ji, kaun bol raha hai?"
 DEFAULT_LANGUAGE = "hi-IN"
@@ -22,6 +26,14 @@ LANGUAGES = {
     "bn-IN": "Bengali", "en-IN": "English", "gu-IN": "Gujarati", "hi-IN": "Hindi",
     "kn-IN": "Kannada", "ml-IN": "Malayalam", "mr-IN": "Marathi", "od-IN": "Odia",
     "pa-IN": "Punjabi", "ta-IN": "Tamil", "te-IN": "Telugu",
+}
+
+# Unicode block of each language's own script. Marathi is left out: it shares Devanagari with Hindi.
+SCRIPTS = {
+    "en-IN": (0x0041, 0x007A), "hi-IN": (0x0900, 0x097F), "bn-IN": (0x0980, 0x09FF),
+    "pa-IN": (0x0A00, 0x0A7F), "gu-IN": (0x0A80, 0x0AFF), "od-IN": (0x0B00, 0x0B7F),
+    "ta-IN": (0x0B80, 0x0BFF), "te-IN": (0x0C00, 0x0C7F), "kn-IN": (0x0C80, 0x0CFF),
+    "ml-IN": (0x0D00, 0x0D7F),
 }
 
 # Spoken when Saaras hears no words, so no chat credits are spent.
@@ -119,7 +131,7 @@ def respond(transcript: list[dict], language: str, warning: str = "") -> tuple[s
                 "content": json.dumps({"reply": line["text"], "done": False}, ensure_ascii=False),
             })
 
-    raw = sarvam.chat(messages)
+    raw = sarvam.chat(messages, sarvam.LIVE_CHAT_MODEL)
     data = parse_json(raw)
     if data is None:
         if "{" in raw:
@@ -147,12 +159,21 @@ def heard_caller(transcript: list[dict]) -> bool:
     return any(line["role"] == "caller" for line in transcript)
 
 
+def already_in(text: str, language: str) -> bool:
+    """True if the text is visibly in the caller's language already: nothing to translate."""
+    letters = [ord(char) for char in text if char.isalpha()]
+    if language not in SCRIPTS or not letters:
+        return False
+    low, high = SCRIPTS[language]
+    return all(low <= letter <= high for letter in letters)
+
+
 def relay(messages: list[str], language: str) -> list[str | None]:
     """Each owner message in the caller's language, None for one that cannot be translated now."""
     translated = []
     for text in messages:
         try:
-            translated.append(sarvam.translate(text, language))
+            translated.append(text if already_in(text, language) else sarvam.translate(text, language))
         except sarvam.SarvamError as e:
             log.warning("Owner message not translated: %s", e)
             translated.append(None)
@@ -286,10 +307,10 @@ def summarise(transcript: list[dict]) -> dict | None:
     """The call summary, or None if the caller never spoke or Sarvam is unavailable."""
     if not heard_caller(transcript):
         return None
-    conversation = _as_text(transcript)
+    judged = POOL.submit(_judge, _as_text(_without_owner(transcript)))
     try:
-        written = _write_up(conversation)
-        verdict, confidence = _judge(_as_text(_without_owner(transcript)))
+        written = _write_up(_as_text(transcript))
+        verdict, confidence = judged.result()
     except sarvam.SarvamError as e:
         log.warning("Summary failed: %s", e)
         return None

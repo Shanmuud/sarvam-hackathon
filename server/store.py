@@ -13,6 +13,7 @@ class Store:
         self.tts_dir = self.data_dir / "tts"
         self._lock = threading.Lock()
         self._call_locks: dict[str, threading.Lock] = {}
+        self._busy_locks: dict[str, threading.Lock] = {}
         self._calls: dict[str, dict] = {}  # insertion order = oldest first
         if self.path.exists():
             try:
@@ -26,9 +27,14 @@ class Store:
                 self._calls = {}
 
     def lock(self, call_id: str) -> threading.Lock:
-        """Serialises turns and ending for one call."""
+        """Guards reading and writing one call. Never held while asking Sarvam something."""
         with self._lock:
             return self._call_locks.setdefault(call_id, threading.Lock())
+
+    def busy(self, call_id: str) -> threading.Lock:
+        """Turns and summaries of one call take this, so they run one at a time."""
+        with self._lock:
+            return self._busy_locks.setdefault(call_id, threading.Lock())
 
     def get(self, call_id: str) -> dict | None:
         with self._lock:

@@ -79,7 +79,7 @@ def _fake_sarvam(monkeypatch, spy: Spy) -> None:
         spy.transcripts.append(FAKE_TRANSCRIPT)
         return FAKE_TRANSCRIPT, "hi-IN"
 
-    def chat(messages):
+    def chat(messages, model=None):
         if "You summarise" in messages[0]["content"]:
             return '{"who": "Ramesh", "what": "Courier delivery", "two_line": "Ramesh called.\\nHe has a courier."}'
         return '{"reply": "%s", "done": true}' % FAKE_REPLY

@@ -1,4 +1,4 @@
-"""API tests. Every Sarvam HTTP call is faked at requests.post; no key or network needed."""
+"""API tests. Every Sarvam HTTP call is faked at the shared session; no key or network needed."""
 import base64
 import json
 
@@ -30,10 +30,11 @@ class Response:
 
 
 class FakeSarvam:
-    """Stands in for requests.post. Change the attributes to steer a test."""
+    """Stands in for the shared session's post. Change the attributes to steer a test."""
 
     def __init__(self):
         self.requests = []
+        self.hooks = {}  # path -> called before that request is answered, to hold it up
         self.transcript = "मैं रमेश, कूरियर लाया हूँ"
         self.language = "hi-IN"
         self.reply = {"reply": "जी, किस लिए फ़ोन किया?", "done": False}
@@ -54,6 +55,8 @@ class FakeSarvam:
         path = url.removeprefix(sarvam.API)
         assert headers == {"api-subscription-key": "test-key"}
         self.requests.append((path, json, files, data))
+        if path in self.hooks:
+            self.hooks[path](json)
         if path == "/text-to-speech":
             audio = f"{json['target_language_code']}:{json['text']}".encode()
             rejected = self.unspeakable is not None and self.unspeakable in json["text"]
@@ -104,7 +107,7 @@ def _dumps(value):
 def fake(monkeypatch):
     fake = FakeSarvam()
     monkeypatch.setenv("SARVAM_API_KEY", "test-key")
-    monkeypatch.setattr(requests, "post", fake.post)
+    monkeypatch.setattr(sarvam._session, "post", fake.post)
     return fake
 
 
@@ -321,6 +324,7 @@ def test_risky_call_makes_the_agent_verify(client, fake):
 
     fake.risk, fake.flag = {"genuine": 0.4, "spam": 0.1, "scam": 0.5}, "money"
     say(client, call_id)
+    say(client, call_id)
     system = fake.bodies("/v1/chat/completions")[-1]["messages"][0]["content"]
     assert "verification question" in system and "asked for money" in system
 
@@ -441,6 +445,7 @@ def test_verification_starts_on_a_high_or_jumping_score(client, fake, scores, ve
     for scam in scores:
         fake.risk = scam_score(scam)
         say(client, call_id)
+    say(client, call_id)  # the turn after the score came in
     assert ("verification question" in system_prompt(fake)) is verifies
 
 
@@ -458,6 +463,7 @@ def test_missing_prism_flag_leaves_the_reason_empty(client, fake):
     call_id = start(client)["call_id"]
     say(client, call_id)
     assert get_call(client, call_id)["live_risk"]["reason"] == ""
+    say(client, call_id)
     assert "possible scam" in system_prompt(fake)
 
 
