@@ -55,7 +55,7 @@ def build_router(store: Store) -> APIRouter:
 
     @router.post("/api/calls/{call_id}/briefing")
     def briefing(call_id: str, request: BriefingRequest):
-        """The call in two warm sentences, in the parent's language. Made once per language."""
+        """The call in two warm sentences, in the parent's language. Cached until the voice setup changes."""
         if store.get(call_id) is None:
             raise HTTPException(404, "No such call")
         language = request.language
