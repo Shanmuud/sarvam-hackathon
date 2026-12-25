@@ -441,6 +441,133 @@ def test_the_scam_warning_is_not_cut_off_on_a_phone(page, serve):
         assert height_of(page.locator(button)) >= 48
 
 
+def test_hang_up_stays_reachable_after_the_alert_is_dismissed(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+
+    page.locator("#alert-close").click()
+
+    expect(page.locator("#alert")).to_be_hidden()
+    button = page.locator("#live .live-hangup button")
+    expect(button).to_be_focused()
+    expect(page.locator("#live .live-hangup")).to_contain_text("Haan Ji will warn the caller and end the call")
+    assert height_of(button) >= 48
+    button.click()
+    expect(button).to_have_attribute("aria-disabled", "true")
+    assert len(backend.posts("/hangup")) == 1
+
+
+def test_the_live_card_offers_hang_up_only_when_the_risk_is_high(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None, scam=0.5))
+    open_dashboard(page, base_url)
+    button = page.locator("#live .live-hangup button")
+    expect(button).to_have_count(1)
+    expect(button).to_be_hidden()
+
+    backend.push(make_call(status="live", verdict=None, scam=0.9))
+
+    expect(button).to_be_visible()
+
+
+def test_both_hang_up_buttons_share_one_request(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+
+    page.locator("#hangup").click()
+
+    button = page.locator("#live .live-hangup button")
+    expect(button).to_have_attribute("aria-disabled", "true")
+    button.click(force=True)
+    page.wait_for_timeout(300)
+    assert len(backend.posts("/hangup")) == 1
+
+
+def test_a_hang_up_error_shows_beside_the_button_that_was_pressed(page, serve):
+    backend, base_url = serve()
+    backend.failing["hangup"] = 500
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+
+    page.locator("#live .live-hangup button").click()
+
+    expect(page.locator("#live .live-hangup")).to_contain_text("Could not hang up")
+    expect(page.locator("#hangup-error")).to_be_hidden()
+
+
+def test_the_focus_ring_shows_on_the_red_alert(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+
+    page.keyboard.press("Tab")
+
+    focused = page.locator("#alert :focus-visible")
+    expect(focused).to_have_count(1)
+    assert focused.evaluate("node => getComputedStyle(node).outlineColor") == "rgb(255, 255, 255)"
+
+
+def test_view_shows_the_top_of_the_live_card_below_the_alert(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    page.set_viewport_size(SMALL_PHONE)
+    page.emulate_media(reduced_motion="reduce")
+    open_dashboard(page, base_url)
+
+    page.locator("#alert-view").click()
+
+    page.wait_for_timeout(300)
+    alert = page.locator("#alert").bounding_box()
+    assert page.locator("#live .live-head").bounding_box()["y"] >= alert["y"] + alert["height"]
+
+
+def test_history_stays_readable_with_text_twice_the_size(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(verdict="genuine", scam=0.05))
+    page.set_viewport_size(SMALL_PHONE)
+    open_dashboard(page, base_url)
+
+    page.add_style_tag(content="html { font-size: 200% }")
+
+    row = page.locator("#history .row")
+    assert row.locator(".row-text").bounding_box()["width"] >= 150
+    assert row.locator(".row-when").evaluate("node => node.getBoundingClientRect().right") <= SMALL_PHONE["width"]
+    assert row.evaluate("node => node.scrollWidth <= node.clientWidth")
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_a_small_row_stays_on_one_line_at_normal_size(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(verdict="genuine", scam=0.05))
+    page.set_viewport_size(SMALL_PHONE)
+    open_dashboard(page, base_url)
+
+    row = page.locator("#history .row")
+
+    assert row.locator(".row-when").bounding_box()["x"] > row.locator(".row-text").bounding_box()["x"] + 100
+
+
+def test_without_the_token_it_does_not_claim_there_were_no_calls(page, serve):
+    backend, base_url = serve()
+    backend.failing["calls"] = 401
+    open_dashboard(page, base_url)
+
+    expect(page.locator("#locked")).to_contain_text("?token=")
+    expect(page.locator("#history-empty")).to_have_count(1)
+    expect(page.locator("#history-empty")).to_be_hidden()
+
+
+def test_an_empty_history_is_said_only_after_it_loaded(page, serve):
+    backend, base_url = serve()
+    open_dashboard(page, base_url)
+
+    expect(page.locator("#history-empty")).to_be_visible()
+    expect(page.locator("#locked")).to_have_count(1)
+    expect(page.locator("#locked")).to_be_hidden()
+
+
 # ---------- summary states ----------
 
 @pytest.mark.parametrize("state, text", [
@@ -648,7 +775,7 @@ def test_controls_are_hidden_when_the_server_lacks_the_endpoints(page, serve):
     item = open_history(page)
 
     expect(page.locator("#alert")).to_be_visible()
-    for control in (page.locator("#hangup"), page.locator("#hangup-note"),
+    for control in (page.locator("#hangup"), page.locator("#hangup-note"), page.locator(".live-hangup"),
                     item.locator(".retry"), item.locator(".briefing")):
         expect(control).to_have_count(1)
         expect(control).to_be_hidden()

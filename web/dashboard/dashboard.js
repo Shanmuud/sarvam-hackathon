@@ -462,6 +462,61 @@ function createTakeover(callId, onSent) {
   return { el: box, update };
 }
 
+/* ---------- hang up ---------- */
+
+// The banner and the live card each have a button, so dismissing the banner does not lose it.
+const hangupRequested = new Set();
+
+function paintHangup(button) {
+  const asked = hangupRequested.has(button.dataset.hangup);
+  button.textContent = asked ? 'Ending the call…' : 'Warn & hang up';
+  button.setAttribute('aria-disabled', String(asked));
+}
+
+const paintHangups = () => document.querySelectorAll('[data-hangup]').forEach(paintHangup);
+
+// An error is written into `failure`, beside the button that was pressed.
+async function warnAndHangUp(id, failure) {
+  if (!id || hangupRequested.has(id)) return;
+  hangupRequested.add(id);
+  failure.hidden = true;
+  paintHangups();
+  try {
+    upsert(await source.hangup(id));
+  } catch (error) {
+    console.warn('Could not hang up:', error.message);
+    hangupRequested.delete(id);
+    paintHangups();
+    if (hideIfMissing(error, 'hangup')) return;
+    failure.textContent = error.status === 409
+      ? 'The call has already ended.' : 'Could not hang up. Please try again.';
+    failure.hidden = false;
+  }
+}
+
+function createHangup(callId) {
+  const box = el('div', 'live-hangup hangup-control');
+  const button = el('button', 'btn btn-hangup');
+  button.type = 'button';
+  button.dataset.hangup = callId;
+  const note = el('p', 'hangup-note', 'Haan Ji will warn the caller and end the call');
+  note.id = `hangup-note-${callId}`;
+  button.setAttribute('aria-describedby', note.id);
+  const failure = el('p', 'hangup-failure');
+  failure.setAttribute('role', 'alert');
+  failure.hidden = true;
+  box.append(button, note, failure);
+  box.hidden = true;
+  button.addEventListener('click', () => warnAndHangUp(callId, failure));
+
+  function update(risk) {
+    box.hidden = !(risk?.scam >= RISK_ALERT || hangupRequested.has(callId));
+    paintHangup(button);
+  }
+
+  return { el: box, update };
+}
+
 /* ---------- the three kinds of card ---------- */
 
 function liveCard(call) {
@@ -482,11 +537,13 @@ function liveCard(call) {
   }
 
   const meter = createRiskMeter();
+  const hangup = createHangup(call.call_id);
   const transcript = createTranscript();
   transcript.el.setAttribute('aria-live', 'polite');
   const turn = el('p', 'turn');
   const takeover = createTakeover(call.call_id, upsert);
-  card.append(head, title, wave, meter.el, transcript.el, turn, takeover.el);
+  card.append(head, title, wave, meter.el, hangup.el, transcript.el, turn, takeover.el);
+  card.tabIndex = -1; // takes focus from the banner when there is no hang up button
 
   function tick() {
     timer.textContent = formatElapsed(call.started_at);
@@ -500,6 +557,7 @@ function liveCard(call) {
     turn.textContent = !last ? 'Picking up' : last.role === 'agent' ? 'Caller is speaking' : 'Haan Ji is replying';
     turn.append(el('span', 'dots'));
     meter.update(call.live_risk);
+    hangup.update(call.live_risk);
     transcript.update(call.transcript);
     takeover.update(call.pending_owner_messages);
     tick();
@@ -671,33 +729,6 @@ function checkForScams(calls) {
 }
 
 let alertLive = false;
-const hangupRequested = new Set();
-
-function paintHangup() {
-  const asked = hangupRequested.has(alertCallId);
-  const button = $('hangup');
-  button.textContent = asked ? 'Ending the call…' : 'Warn & hang up';
-  button.setAttribute('aria-disabled', String(asked));
-}
-
-async function warnAndHangUp() {
-  const id = alertCallId;
-  if (!id || hangupRequested.has(id)) return;
-  hangupRequested.add(id);
-  $('hangup-error').hidden = true;
-  paintHangup();
-  try {
-    upsert(await source.hangup(id));
-  } catch (error) {
-    console.warn('Could not hang up:', error.message);
-    hangupRequested.delete(id);
-    paintHangup();
-    if (hideIfMissing(error, 'hangup')) return;
-    $('hangup-error').textContent = error.status === 409
-      ? 'The call has already ended.' : 'Could not hang up. Please try again.';
-    $('hangup-error').hidden = false;
-  }
-}
 
 function raiseAlert(call) {
   // A finished call never replaces a live warning, which holds the hang up button.
@@ -713,7 +744,8 @@ function raiseAlert(call) {
   $('hangup').hidden = !alertLive;
   $('hangup-note').hidden = !alertLive;
   $('hangup-error').hidden = true;
-  paintHangup();
+  $('hangup').dataset.hangup = call.call_id;
+  paintHangup($('hangup'));
   $('alert').hidden = false;
 
   if ('Notification' in window && Notification.permission === 'granted') {
@@ -731,14 +763,30 @@ function updateAlert(list) {
   if (!list.some((call) => call.call_id === alertCallId && call.status === 'live')) $('alert').hidden = true;
 }
 
-$('alert-close').addEventListener('click', () => { $('alert').hidden = true; });
-$('hangup').addEventListener('click', warnAndHangUp);
+// How much of the top the banner covers, so scrolling and focus stop below it.
+function measureAlert() {
+  document.documentElement.style.setProperty('--alert-height', `${$('alert').offsetHeight}px`);
+}
+new ResizeObserver(measureAlert).observe($('alert'));
+
+$('alert-close').addEventListener('click', () => {
+  $('alert').hidden = true;
+  // The keyboard moves on to the same button on the live card.
+  const card = alertLive ? liveViews.get(alertCallId)?.el : null;
+  if (!card) return;
+  const button = card.querySelector('[data-hangup]');
+  button.focus();
+  if (document.activeElement !== button) card.focus();
+});
+$('hangup').addEventListener('click', () => warnAndHangUp(alertCallId, $('hangup-error')));
 
 $('alert-view').addEventListener('click', () => {
   // A live warning stays up, because it holds the hang up button.
   if (!alertLive) $('alert').hidden = true;
+  measureAlert();
   const view = freshViews.get(alertCallId) || liveViews.get(alertCallId) || historyViews.get(alertCallId);
-  view?.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  view?.el.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
 });
 
 function setupNotifications() {
@@ -861,11 +909,13 @@ async function refresh() {
     for (const call of list) calls.set(call.call_id, call);
     for (const [id, call] of arrivals) calls.set(id, call);
     loaded = true;
+    $('locked').hidden = true;
     paint();
   } catch (error) {
     stale = true;
     console.warn('Could not load calls:', error.message);
     const locked = error.status === 401 || error.status === 403;
+    $('locked').hidden = !locked;
     setStatus('offline', locked ? 'Needs owner link' : 'Reconnecting');
   } finally {
     arrivals = null;

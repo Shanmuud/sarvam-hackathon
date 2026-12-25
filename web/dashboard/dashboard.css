@@ -35,7 +35,8 @@
 
 * { box-sizing: border-box; }
 
-html { scroll-padding-bottom: 5rem; } /* keyboard focus never ends up under the safety footer */
+/* Scrolling and keyboard focus stop clear of the banner above and the safety footer below. */
+html { scroll-padding: var(--alert-height, 0px) 0 5rem; }
 
 [hidden] { display: none !important; }
 
@@ -66,6 +67,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
   max-width: 1120px;
   margin: 0 auto;
   padding: 14px 16px;
@@ -82,7 +84,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   font-weight: 700;
 }
 
-.brand { flex: 1; min-width: 0; }
+.brand { flex: 1 1 5rem; min-width: 0; }
 .brand h1 { font-size: var(--text-l); line-height: 1.2; }
 .brand p { font-size: var(--text-xs); line-height: 1.3; opacity: .7; }
 
@@ -128,6 +130,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
   position: sticky;
   top: 0;
   z-index: 10;
+  max-height: 60vh;
+  max-height: 60dvh;
+  overflow-y: auto;
   background: var(--scam);
   color: #fff;
   box-shadow: 0 8px 24px rgb(200 30 30 / 35%);
@@ -163,6 +168,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .alert-text span { display: block; font-size: var(--text-s); }
 
 .alert button { border: 0; border-radius: 99px; font-weight: 700; }
+.alert :focus-visible { outline-color: #fff; } /* the teal ring is lost on red */
 .alert .alert-close { width: var(--touch); height: var(--touch); background: transparent; color: #fff; font-size: 1.5rem; line-height: 1; }
 .alert-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .alert-hangup, .alert-view { min-height: var(--touch); padding: var(--space-2) var(--space-4); background: #fff; }
@@ -204,7 +210,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   text-transform: uppercase;
 }
 
-.card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); scroll-margin-top: 80px; }
+.card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); scroll-margin-top: var(--space-3); }
 
 .stack, .history, #live { display: flex; flex-direction: column; gap: 12px; }
 #live:empty { display: none; }
@@ -271,6 +277,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .meter { height: 12px; margin: 6px 0 4px; overflow: hidden; border-radius: 99px; background: var(--track); }
 .meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--tone); transition: width .6s ease, background-color .6s ease; }
 .risk-reason { min-height: 20px; font-size: var(--text-s); font-weight: 600; }
+
+/* ---------- hang up on the live card ---------- */
+
+.live-hangup { margin-bottom: var(--space-3); }
+.btn-hangup { width: 100%; border-color: var(--scam); background: var(--scam); color: #fff; font-size: var(--text-l); }
+.btn-hangup[aria-disabled="true"] { opacity: .85; }
+.hangup-note { margin-top: var(--space-1); color: var(--muted); font-size: var(--text-s); }
+.hangup-failure { margin-top: var(--space-1); color: var(--scam); font-size: var(--text-s); font-weight: 700; }
 
 /* ---------- takeover ---------- */
 
@@ -411,14 +425,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .history-item { overflow: hidden; }
 
-.row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px; border: 0; background: none; text-align: left; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; width: 100%; padding: 14px; border: 0; background: none; text-align: left; }
 .row:focus-visible { outline-offset: -3px; }
 .row-text, .row-side { display: flex; flex-direction: column; }
-.row-text { flex: 1; min-width: 0; }
+.row-text { flex: 1 1 7rem; min-width: 0; }
 .row-who, .row-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-who { font-weight: 700; }
 .row-line { color: var(--muted); font-size: var(--text-s); }
-.row-side { flex: none; align-items: flex-end; color: var(--muted); font-size: var(--text-xs); }
+.row-side { flex: none; margin-left: auto; align-items: flex-end; color: var(--muted); font-size: var(--text-xs); }
 
 .panel { padding: 14px; border-top: 1px solid var(--line); }
 .panel-title { margin: 18px 0 8px; color: var(--muted); font-size: var(--text-xs); letter-spacing: .08em; text-transform: uppercase; }

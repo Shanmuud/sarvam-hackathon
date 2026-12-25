@@ -47,6 +47,11 @@
 
   <main class="layout">
     <div class="column">
+      <section id="locked" class="idle" role="status" hidden>
+        <h2>Open your owner link</h2>
+        <p>These calls are private. Open the link that ends in ?token= and your owner token, once on this device.</p>
+      </section>
+
       <section id="live" aria-label="Live call"></section>
 
       <section id="idle" class="idle" hidden>
@@ -65,7 +70,7 @@
       <section aria-label="Call history">
         <h2 class="section-title">History</h2>
         <div id="history" class="history"></div>
-        <p id="history-empty" class="empty">No past calls yet.</p>
+        <p id="history-empty" class="empty" hidden>No past calls yet.</p>
       </section>
     </div>
   </main>
