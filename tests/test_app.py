@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from server import agent, sarvam
 from server import app as app_module
 from server.app import create_app
+from server.store import Store
 
 WAV = b"RIFF0000WAVEfake"
 WEBM = b"\x1a\x45\xdf\xa3fake-webm"
@@ -537,16 +538,17 @@ def test_invalid_prism_choice_falls_back_to_the_highest_probability(client, fake
     assert chats(fake, "probabilities summing to 1") == []
 
 
-@pytest.mark.parametrize("confidence", [
-    {"genuine": 0, "spam": 0, "scam": 0},
-    {"genuine": 0.1, "scam": INF},
-    {"genuine": 0.1, "scam": NAN},
-], ids=["zero", "inf", "nan"])
+@pytest.mark.parametrize("judgement", [
+    {"verdict": "scam", "confidence": {"genuine": 0, "spam": 0, "scam": 0}},
+    {"verdict": "scam", "confidence": {"genuine": 0.1, "scam": INF}},
+    {"verdict": "scam", "confidence": {"genuine": 0.1, "scam": NAN}},
+    "{bad",
+], ids=["zero", "inf", "nan", "malformed"])
 @pytest.mark.parametrize("ended_by_agent", [True, False], ids=["done", "end"])
-def test_summary_is_retried_after_failure_and_written_once(client, fake, tmp_path, ended_by_agent, confidence):
+def test_summary_is_retried_after_failure_and_written_once(client, fake, tmp_path, ended_by_agent, judgement):
     fake.reply = {"reply": "धन्यवाद।", "done": ended_by_agent}
     fake.prism_status = 500
-    fake.judgement = {"verdict": "scam", "confidence": confidence}
+    fake.judgement = judgement
     call_id = start(client)["call_id"]
     assert say(client, call_id).status_code == 200
 
@@ -713,3 +715,28 @@ def test_owner_message_that_cannot_be_spoken_does_not_block_the_call(client, fak
         assert base64.b64decode(r.json()["reply_audio_b64"]).decode() == f"hi-IN:{usual}"
     assert pending(client, call_id) == ["Call later"]
     assert "owner" not in [line["role"] for line in get_call(client, call_id)["transcript"]]
+
+
+def test_store_refuses_to_write_invalid_json(tmp_path):
+    store = Store(tmp_path / "data")
+    store.save({"call_id": "a", "score": 1})
+    before = store.path.read_bytes()
+
+    with pytest.raises(ValueError):
+        store.save({"call_id": "a", "score": NAN})
+    assert store.path.read_bytes() == before
+    assert store.get("a") == {"call_id": "a", "score": 1}
+
+    store.save({"call_id": "b", "score": 2})  # the bad value must not linger in memory
+    assert [call["call_id"] for call in store.list()] == ["b", "a"]
+
+
+def test_store_repairs_a_file_that_already_holds_nan(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "calls.json").write_text('[{"call_id": "a", "scores": [NaN, Infinity, -Infinity, 1]}]', encoding="utf-8")
+
+    store = Store(data)
+    assert store.get("a") == {"call_id": "a", "scores": [None, None, None, 1]}
+    store.save({"call_id": "b"})
+    assert [call["call_id"] for call in store.list()] == ["b", "a"]
