@@ -41,6 +41,8 @@ class FakeSarvam:
         self.stt_statuses = []
         self.tts_status = 200
         self.translate_status = 200
+        self.translation = None  # overrides the whole Translate answer
+        self.unspeakable = None  # Bulbul rejects any text containing this
         self.risk = {"genuine": 0.9, "spam": 0.06, "scam": 0.04}
         self.flag = "none"
         self.prism_body = None  # overrides the whole Prism answer
@@ -53,10 +55,13 @@ class FakeSarvam:
         self.requests.append((path, json, files, data))
         if path == "/text-to-speech":
             audio = f"{json['target_language_code']}:{json['text']}".encode()
-            return Response(self.tts_status, {"audios": [base64.b64encode(audio).decode()]})
+            rejected = self.unspeakable is not None and self.unspeakable in json["text"]
+            status = 400 if rejected else self.tts_status
+            return Response(status, {"audios": [base64.b64encode(audio).decode()]})
         if path == "/translate":
             translated = f"<{json['target_language_code']}>{json['input']}"
-            return Response(self.translate_status, {"translated_text": translated})
+            body = {"translated_text": translated} if self.translation is None else self.translation
+            return Response(self.translate_status, body)
         if path == "/speech-to-text":
             status = self.stt_statuses.pop(0) if self.stt_statuses else 200
             return Response(status, {"transcript": self.transcript, "language_code": self.language})
@@ -681,3 +686,30 @@ def test_missing_api_key_is_502_without_leaking(client, fake, env_file, content)
 ], ids=["mp4", "ogg", "unknown"])
 def test_audio_type_is_sniffed(audio, expected):
     assert sarvam._audio_type(audio) == expected
+
+
+@pytest.mark.parametrize("answer", [{}, {"translated_text": "  "}, {"translated_text": None}],
+                         ids=["missing", "blank", "null"])
+def test_unusable_translation_keeps_the_message_queued(client, fake, answer):
+    fake.translation = answer
+    call_id = start(client)["call_id"]
+    send(client, call_id, "Call later")
+    assert say(client, call_id).json()["reply_text"] == fake.reply["reply"]
+    assert pending(client, call_id) == ["Call later"]
+
+
+@pytest.mark.parametrize("heard", ["hello", ""], ids=["speech", "silence"])
+def test_owner_message_that_cannot_be_spoken_does_not_block_the_call(client, fake, heard):
+    fake.transcript = heard
+    fake.unspeakable = "Call later"
+    call_id = start(client)["call_id"]
+    send(client, call_id, "Call later")
+    usual = fake.reply["reply"] if heard else agent.REPEAT["hi-IN"]
+
+    for _ in range(2):
+        r = say(client, call_id)
+        assert r.status_code == 200
+        assert r.json()["reply_text"] == usual
+        assert base64.b64decode(r.json()["reply_audio_b64"]).decode() == f"hi-IN:{usual}"
+    assert pending(client, call_id) == ["Call later"]
+    assert "owner" not in [line["role"] for line in get_call(client, call_id)["transcript"]]

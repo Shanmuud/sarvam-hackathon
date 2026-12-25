@@ -83,7 +83,7 @@ call = {
 ```
 
 - `live_risk` is `null` until the first caller turn with words. If Prism fails, the last value stays and the turn carries on.
-- `owner_message` queues the message and waits for any turn in progress. The next turn's `reply_text` is the translated message, and the transcript gets an `owner` line (as typed) followed by the `agent` line (as spoken). If translation fails, the agent replies as usual and the message stays in `pending_owner_messages` for the next turn. A message still pending when the call ends was never delivered.
+- `owner_message` queues the message and waits for any turn in progress. The next turn's `reply_text` is the translated message, and the transcript gets an `owner` line (as typed) followed by the `agent` line (as spoken). If translating or speaking it fails, the agent replies as usual and the message stays in `pending_owner_messages` for the next turn. A message still pending when the call ends was never delivered.
 - `reply_audio_b64` is a base64 wav. `language` is a BCP-47 code such as `hi-IN`. `started_at` and `ts` are ISO 8601 UTC.
 - `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then returns the call with its summary, waiting until it is ready.
 - `summary` is `null` while the call is live, briefly after `done` while it is being written, if the caller never said anything, or if Sarvam failed. In the last case, call `/end` again to retry.
