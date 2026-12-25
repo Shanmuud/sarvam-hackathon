@@ -453,6 +453,8 @@ def test_hang_up_stays_reachable_after_the_alert_is_dismissed(page, serve):
     expect(button).to_be_focused()
     expect(page.locator("#live .live-hangup")).to_contain_text("Haan Ji will warn the caller and end the call")
     assert height_of(button) >= 48
+    look = button.evaluate("node => [getComputedStyle(node).color, getComputedStyle(node).backgroundColor]")
+    assert look == ["rgb(255, 255, 255)", "rgb(200, 30, 30)"], "white text needs the red behind it"
     button.click()
     expect(button).to_have_attribute("aria-disabled", "true")
     assert len(backend.posts("/hangup")) == 1

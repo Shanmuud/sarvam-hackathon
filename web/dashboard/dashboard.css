@@ -281,7 +281,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* ---------- hang up on the live card ---------- */
 
 .live-hangup { margin-bottom: var(--space-3); }
-.btn-hangup { width: 100%; border-color: var(--scam); background: var(--scam); color: #fff; font-size: var(--text-l); }
+.btn.btn-hangup { width: 100%; border-color: var(--scam); background: var(--scam); color: #fff; font-size: var(--text-l); } /* two classes: .btn comes later */
 .btn-hangup[aria-disabled="true"] { opacity: .85; }
 .hangup-note { margin-top: var(--space-1); color: var(--muted); font-size: var(--text-s); }
 .hangup-failure { margin-top: var(--space-1); color: var(--scam); font-size: var(--text-s); font-weight: 700; }
