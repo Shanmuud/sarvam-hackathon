@@ -60,6 +60,6 @@ call = {
 ```
 
 - `reply_audio_b64` is a base64 wav. `language` is a BCP-47 code such as `hi-IN`. `started_at` and `ts` are ISO 8601 UTC.
-- `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The server then ends and summarises the call by itself; calling `/end` as well is safe.
+- `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then returns the call with its summary, waiting until it is ready.
 - `summary` is `null` while the call is live, briefly after `done` while it is being written, if the caller never said anything, or if Sarvam failed. In the last case, call `/end` again to retry.
 - Errors: `404` unknown call, `409` turn on an ended call, `400`/`413` empty or oversized audio, `502` a Sarvam call failed (the turn was not saved, so it can be retried).

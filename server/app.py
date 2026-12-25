@@ -32,8 +32,6 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
     app = FastAPI(title="Haan Ji")
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
     store = Store(data_dir or os.environ.get("HAANJI_DATA_DIR") or ROOT / "server" / "data")
-    # Calls the agent has closed (done=true) whose summary is still being written.
-    closing: set[str] = set()
 
     @app.exception_handler(sarvam.SarvamError)
     def sarvam_failed(request: Request, exc: sarvam.SarvamError):
@@ -56,7 +54,6 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             store.save(call)
             call["summary"] = agent.summarise(call["transcript"])
             store.save(call)
-            closing.discard(call_id)
             return call
 
     @app.post("/api/calls")
@@ -90,7 +87,7 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
 
         with store.lock(call_id):
             call = require(call_id)
-            if call["status"] != "live" or call_id in closing:
+            if call["status"] != "live":
                 raise HTTPException(409, "Call has ended")
 
             caller_text, detected = sarvam.stt(data)
@@ -107,9 +104,9 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             # Saved only now, so a failed Sarvam call leaves the turn safe to retry.
             call["language"] = language
             call["transcript"] = transcript + [_line("agent", reply)]
-            store.save(call)
             if done:
-                closing.add(call_id)
+                call["status"] = "ended"
+            store.save(call)
 
         if done:
             # Summarise after the reply is sent so the caller isn't kept waiting.

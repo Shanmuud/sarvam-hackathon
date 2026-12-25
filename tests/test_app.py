@@ -6,7 +6,7 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from server import sarvam
+from server import agent, sarvam
 from server.app import create_app
 
 WAV = b"RIFF0000WAVEfake"
@@ -153,6 +153,15 @@ def test_done_ends_and_summarises_the_call(client, fake):
     call = client.get(f"/api/calls/{call_id}").json()
     assert call["status"] == "ended"
     assert call["summary"]["verdict"] == "genuine"
+
+
+def test_done_call_is_ended_before_the_summary_is_written(client, fake, monkeypatch):
+    fake.reply = {"reply": "धन्यवाद।", "done": True}
+    call_id = start(client)["call_id"]
+    seen = []
+    monkeypatch.setattr(agent, "summarise", lambda transcript: seen.append(client.get(f"/api/calls/{call_id}").json()))
+    say(client, call_id)
+    assert seen[0]["status"] == "ended" and seen[0]["summary"] is None
 
 
 def test_fourth_turn_is_always_the_last(client, fake):
