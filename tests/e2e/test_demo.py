@@ -1,0 +1,137 @@
+"""The /demo/ page in a real browser, in mock mode. Run: E2E=1 pytest tests/e2e/test_demo.py
+
+No Sarvam call is made: live mode is loaded but Call is never pressed, and the wrapper is stubbed.
+"""
+import os
+import socket
+import threading
+import time
+
+import pytest
+
+if os.environ.get("E2E") != "1":
+    pytest.skip("browser test: set E2E=1 to run it", allow_module_level=True)
+
+playwright_api = pytest.importorskip("playwright.sync_api", reason="Playwright is not installed")
+
+import uvicorn  # noqa: E402
+
+from server import sarvam  # noqa: E402
+from server.app import create_app  # noqa: E402
+
+expect = playwright_api.expect
+
+
+@pytest.fixture(scope="module")
+def base_url(tmp_path_factory):
+    def no_sarvam(*args, **kwargs):
+        raise AssertionError("the demo tests must not call Sarvam")
+
+    patch = pytest.MonkeyPatch()
+    for name in ("stt", "chat", "tts"):
+        patch.setattr(sarvam, name, no_sarvam)
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(
+        create_app(data_dir=tmp_path_factory.mktemp("data")), port=port, log_level="warning",
+    ))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    while not server.started:
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}"
+    server.should_exit = True
+    thread.join(timeout=10)
+    patch.undo()
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with playwright_api.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch()
+        except playwright_api.Error:
+            browser = p.chromium.launch(channel="chrome")
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def page(browser):
+    page = browser.new_page(viewport={"width": 1920, "height": 1080})
+    errors = []
+    page.on("console", lambda message: message.type == "error" and errors.append(message.text))
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    yield page
+    page.close()
+    assert errors == []
+
+
+def phone(page):
+    return page.frame_locator("#callerFrame").locator(".phone")
+
+
+def open_mock_demo_while_the_caller_holds_the_mic(page, base_url):
+    page.goto(f"{base_url}/demo/?mock=1")
+    expect(phone(page)).to_have_attribute("data-state", "recording", timeout=20_000)
+
+
+def test_the_mock_switch_adds_mock_to_both_frames_and_the_address(page, base_url):
+    page.goto(f"{base_url}/demo/")
+    caller, owner = page.locator("#callerFrame"), page.locator("#ownerFrame")
+
+    page.click("#mockSwitch")
+
+    expect(page).to_have_url(f"{base_url}/demo/?mock=1")
+    for frame, path in ((caller, "/caller/"), (owner, "/dashboard/")):
+        handle = frame.element_handle().content_frame()
+        handle.wait_for_url(f"{base_url}{path}?mock=1")
+
+    page.click("#mockSwitch")
+
+    expect(page).to_have_url(f"{base_url}/demo/")
+    for frame, path in ((caller, "/caller/"), (owner, "/dashboard/")):
+        frame.element_handle().content_frame().wait_for_url(f"{base_url}{path}")
+
+
+def test_restart_places_the_mock_call_again(page, base_url):
+    page.goto(f"{base_url}/demo/?mock=1")
+    agent_lines = page.frame_locator("#callerFrame").locator(".line-agent")
+    expect(agent_lines).to_have_count(1, timeout=15_000)
+
+    page.click("#restart")
+
+    expect(agent_lines).to_have_count(0)
+    expect(agent_lines).to_have_count(1, timeout=15_000)
+
+
+def test_taking_over_while_the_mock_holds_the_mic_releases_it(page, base_url):
+    open_mock_demo_while_the_caller_holds_the_mic(page, base_url)
+
+    page.frame_locator("#callerFrame").locator(".call-header").click()
+
+    expect(phone(page)).to_have_attribute("data-state", "ready", timeout=1_000)
+    expect(page.locator("#note")).to_contain_text("You are the caller now")
+
+
+def test_taking_over_by_pressing_the_mic_keeps_the_recording(page, base_url):
+    open_mock_demo_while_the_caller_holds_the_mic(page, base_url)
+
+    page.frame_locator("#callerFrame").locator("#micButton").hover()
+    page.mouse.down()
+    time.sleep(2)  # Longer than the mock caller's own hold.
+    expect(phone(page)).to_have_attribute("data-state", "recording", timeout=100)
+    page.mouse.up()
+
+    expect(phone(page)).to_have_attribute("data-state", "thinking", timeout=1_000)
+
+
+def test_the_mock_call_leaves_keyboard_focus_on_the_demo_controls(page, base_url):
+    page.goto(f"{base_url}/demo/")
+    page.focus("#mockSwitch")
+
+    page.keyboard.press("Enter")
+    expect(phone(page)).to_have_attribute("data-state", "speaking", timeout=15_000)
+
+    expect(page.locator("#mockSwitch")).to_be_focused()

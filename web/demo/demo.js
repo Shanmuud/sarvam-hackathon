@@ -60,9 +60,24 @@
     const mic = page.getElementById('micButton');
     if (!phone || !callButton || !mic) return;
 
+    const press = (type) => mic.dispatchEvent(
+      new view.PointerEvent(type, { bubbles: true, button: 0, pointerId: 1 }),
+    );
+    let holding = false;
+
+    // The caller page focuses its own buttons, which would pull the keyboard off the demo's controls.
+    const focusers = [callButton, page.getElementById('hangupButton')].filter(Boolean);
+    for (const button of focusers) button.focus = () => {};
+
     const takeOver = (event) => {
-      if (!event.isTrusted || mine !== run) return;
+      if (!event.isTrusted) return;
+      for (const button of focusers) delete button.focus;
+      if (mine !== run) return;
       run += 1;
+      // A press on the mic ends its own recording. Anything else must release the mock's hold.
+      const onMic = mic.contains(event.target)
+        && (event.type === 'pointerdown' || event.key === ' ' || event.key === 'Enter');
+      if (holding && !onMic) press('pointercancel');
       say('You are the caller now. Press Restart to replay the mock call.');
     };
     page.addEventListener('pointerdown', takeOver, true);
@@ -74,10 +89,6 @@
       view.navigator.mediaDevices.getUserMedia = () => new Promise(() => {});
     }
 
-    const press = (type) => mic.dispatchEvent(
-      new view.PointerEvent(type, { bubbles: true, button: 0, pointerId: 1 }),
-    );
-
     await wait(600);
     if (mine !== run) return;
     callButton.click();
@@ -87,8 +98,10 @@
         await wait(READ_MS);
         if (mine !== run) return;
         press('pointerdown');
+        holding = true;
         await wait(HOLD_MS);
         if (mine !== run) return;
+        holding = false;
         press('pointerup');
       }
       await wait(200);
@@ -105,7 +118,7 @@
     mockSwitch.setAttribute('aria-checked', String(mock));
     $('mockState').textContent = mock ? 'On' : 'Off';
     say(mock
-      ? 'Mock call playing on both phones. No backend, no credits.'
+      ? 'Mock mode: each phone plays its own sample call. No backend, no credits.'
       : 'Live mode: press Call on the caller phone. This uses Sarvam credits.');
 
     callerFrame.onload = () => {
