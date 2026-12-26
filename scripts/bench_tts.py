@@ -2,7 +2,7 @@
 
     python scripts/bench_tts.py
 
-Writes BETA_FEEDBACK.md (gitignored) and the expressive audio under data/bench/.
+Writes BETA_FEEDBACK.md (gitignored) and both voices' clips under data/bench/, for listening.
 """
 import pathlib
 import statistics
@@ -49,9 +49,9 @@ def main(report: pathlib.Path = ROOT / "BETA_FEEDBACK.md", audio_dir: pathlib.Pa
                 continue
             times[label].append(speech.ms)
             cells.append(f"{speech.ms} ms")
-            if expressive:
-                extension = "mp3" if speech.mime == "audio/mpeg" else "wav"
-                (audio_dir / f"{number:02d}-{language}.{extension}").write_bytes(speech.audio)
+            extension = "mp3" if speech.mime == "audio/mpeg" else "wav"
+            suffix = "latest" if expressive else "flash"  # never the model ID
+            (audio_dir / f"{number:02d}-{language}-{suffix}.{extension}").write_bytes(speech.audio)
         rows.append(f"| {number} | {language} | {text.replace('|', '/')} | {cells[0]} | {cells[1]} |")
         print(f"{number}/{len(LINES)}: {' | '.join(cells)}")
 

@@ -137,7 +137,7 @@ def test_an_agent_goodbye_is_nobodys_hang_up(client, fake):
 
 # --- Owner hang-up -----------------------------------------------------------
 
-@pytest.mark.parametrize("language", ["hi-IN", "te-IN", "en-IN"])
+@pytest.mark.parametrize("language", ["hi-IN", "te-IN", "ta-IN", "en-IN"])
 def test_hang_up_warns_the_caller_in_their_language_and_ends_the_call(client, fake, language):
     fake.language = language
     call_id = start(client)["call_id"]
@@ -154,7 +154,7 @@ def test_hang_up_warns_the_caller_in_their_language_and_ends_the_call(client, fa
     assert spoken(body) == f"{language}:{agent.HANGUP_WARNING[language]}"
     # Only the summary's chat requests; none to compose the reply.
     prompts = [b["messages"][0]["content"] for b in fake.bodies("/v1/chat/completions")[chats:]]
-    assert not [p for p in prompts if p.startswith("You are Haan Ji")]
+    assert not [p for p in prompts if p.startswith("You are Kavalis")]
 
     call = get_call(client, call_id)
     assert (call["status"], call["ended_by"], call["summary_status"]) == ("ended", "owner", "ready")
@@ -163,14 +163,14 @@ def test_hang_up_warns_the_caller_in_their_language_and_ends_the_call(client, fa
 
 
 def test_hang_up_translates_the_warning_for_other_languages(client, fake):
-    fake.language = "ta-IN"
+    fake.language = "kn-IN"
     call_id = start(client)["call_id"]
     hang_up(client, call_id)
-    assert say(client, call_id).json()["reply_text"] == f"<ta-IN>{agent.HANGUP_WARNING['en-IN']}"
+    assert say(client, call_id).json()["reply_text"] == f"<kn-IN>{agent.HANGUP_WARNING['en-IN']}"
 
 
 def test_hang_up_still_warns_if_translate_is_down(client, fake):
-    fake.language, fake.translate_status = "ta-IN", 500
+    fake.language, fake.translate_status = "kn-IN", 500
     call_id = start(client)["call_id"]
     hang_up(client, call_id)
     body = say(client, call_id).json()

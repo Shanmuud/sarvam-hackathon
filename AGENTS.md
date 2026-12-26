@@ -1,5 +1,7 @@
 # Sarvam Year-End Hackathon (solo, Dec 25–30, 2026)
 
+Kavalis — AI call shield for Indian families, powered by Sarvam AI.
+
 These rules apply to every agent in this repo: Claude, Antigravity, Codex, Cursor.
 
 ## How work happens here

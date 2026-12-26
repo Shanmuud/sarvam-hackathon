@@ -6,7 +6,7 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from server import agent, sarvam
+from server import agent, sarvam, voice
 from server import app as app_module
 from server.app import create_app
 from server.store import Store
@@ -84,7 +84,7 @@ class FakeSarvam:
             system = json["messages"][0]["content"]
             if "You summarise" in system:
                 content = {"who": "Ramesh", "what": "Courier delivery", "two_line": "Ramesh called.\nHe has a courier."}
-            elif system.startswith("You are Haan Ji"):
+            elif system.startswith("You are Kavalis"):
                 content = self.reply
             else:  # verdict fallback
                 content = self.judgement
@@ -128,10 +128,10 @@ def say(client, call_id, audio=WAV):
 
 def test_start_greets_and_caches_tts(client, fake):
     first, second = start(client), start(client)
-    assert set(first) == {"call_id", "reply_text", "reply_audio_b64", "language"}
+    assert set(first) == {"call_id", "reply_text", "reply_audio_b64", "reply_audio_mime", "language"}
     assert first["reply_text"] == agent.GREETING
     assert first["language"] == "hi-IN"
-    assert base64.b64decode(first["reply_audio_b64"]).decode() == f"hi-IN:{agent.GREETING}"
+    assert base64.b64decode(first["reply_audio_b64"]).decode() == f"hi-IN:{voice.spoken_form(agent.GREETING, 'hi-IN')}"
     assert first["call_id"] != second["call_id"]
     assert fake.count("/text-to-speech") == 1
 
@@ -140,7 +140,7 @@ def test_turn_then_end(client, fake):
     call_id = start(client)["call_id"]
     fake.language = "te-IN"
     body = say(client, call_id).json()
-    assert set(body) == {"caller_text", "language", "reply_text", "reply_audio_b64", "done"}
+    assert set(body) == {"caller_text", "language", "reply_text", "reply_audio_b64", "reply_audio_mime", "done"}
     assert body["caller_text"] == fake.transcript
     assert body["language"] == "te-IN"
     assert body["done"] is False
@@ -428,7 +428,7 @@ def test_owner_message_errors(client, fake):
 def system_prompt(fake):
     """The prompt behind the agent's latest reply."""
     prompts = [body["messages"][0]["content"] for body in fake.bodies("/v1/chat/completions")]
-    return [prompt for prompt in prompts if prompt.startswith("You are Haan Ji")][-1]
+    return [prompt for prompt in prompts if prompt.startswith("You are Kavalis")][-1]
 
 
 def scam_score(scam):

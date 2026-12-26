@@ -1,4 +1,4 @@
-"""Expressive speech: the tone of a reply, and Sarvam's newer TTS models.
+"""Every spoken line (say), the tone of a reply, and Sarvam's newer TTS models.
 
 The ID of the expressive model is private. It is read at call time and is kept
 out of errors, logs and cache files.
@@ -23,6 +23,7 @@ ENV_FILE = sarvam.ROOT / ".env"
 LOG_PATH = sarvam.ROOT / "data" / "tts_beta_log.jsonl"  # private feedback, gitignored
 MAX_CHARS = 500
 TIMEOUT = 90
+CACHE_DIR = sarvam.ROOT / "server" / "data" / "tts"  # where say() keeps clips; the app sets its own
 
 # The only tags the expressive model knows; it reads any other tag aloud.
 EMOTIONS = ("happy", "sad", "angry", "fear", "confused", "lust", "whisper", "shout")
@@ -184,6 +185,27 @@ def speak(text: str, language: str, tone: str, expressive: bool = False) -> Spee
     return Speech(audio, _mime(audio), ms)
 
 
+def use_cache(cache_dir: pathlib.Path) -> None:
+    """Keep the clips say() makes in this directory."""
+    global CACHE_DIR
+    CACHE_DIR = cache_dir
+
+
+def spoken_form(text: str, language: str) -> str:
+    """The text as the voice should be given it. What the call shows is unchanged."""
+    # Written in Latin letters, the Hindi voice makes the name sound like "CBI".
+    return text.replace("Kavalis", "कवालिस") if language == "hi-IN" else text
+
+
+def say(text: str, language: str, *, fixed: bool = False, tone: str = "warm") -> tuple[str, str]:
+    """A line of the call, spoken: (base64 audio, mime type). Every spoken line goes through here.
+
+    fixed marks a scripted line (greeting, repeat, goodbye, hang-up warning) and tone is one of
+    TONES. Bulbul v3 takes neither yet.
+    """
+    return sarvam.tts(spoken_form(text, language), language, CACHE_DIR), "audio/wav"
+
+
 def briefing_lines(summary: dict, short: bool = False) -> list[tuple[str, str]]:
     """Two English sentences about a finished call, each with the tags that go before it.
 
@@ -198,7 +220,7 @@ def briefing_lines(summary: dict, short: bool = False) -> list[tuple[str, str]]:
         return [
             ("[SIGH]", "A caller seemed to be trying to cheat us." if short
              else f"A caller saying they are {who} seemed to be trying to cheat us."),
-            ("<happy>", "Please don't worry, Haan Ji took the call for you and you are safe."),
+            ("<happy>", "Please don't worry, Kavalis took the call for you and you are safe."),
         ]
     if verdict == "spam":
         return [

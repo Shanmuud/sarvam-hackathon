@@ -7,7 +7,7 @@ import pathlib
 import threading
 from typing import Callable
 
-log = logging.getLogger("haanji")
+log = logging.getLogger("kavalis")
 
 
 class Store:

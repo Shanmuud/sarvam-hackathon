@@ -115,7 +115,7 @@ class CallLimiter:
             if len(recent) >= self.per_ip_hour:
                 return "Too many calls from here. Please try again in an hour."
             if len(self._day) >= self.per_day:
-                return "Haan Ji has taken all the calls it can today. Please try again tomorrow."
+                return "Kavalis has taken all the calls it can today. Please try again tomorrow."
             recent.append(moment)
             self._day.append(moment)
             return None
