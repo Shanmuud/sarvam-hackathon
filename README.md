@@ -21,15 +21,28 @@ python -m venv .venv
 .venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # then set SARVAM_API_KEY
-uvicorn server.app:app
+uvicorn server.app:app --timeout-graceful-shutdown 2
 ```
 
 - Caller page: <http://127.0.0.1:8000/caller>
 - Owner dashboard: <http://127.0.0.1:8000/dashboard> (add `?mock=1` for a scripted demo that needs no key)
 
-Run one server process (no `--workers`): call state lives in memory, mirrored to `server/data/calls.json`. Set `HAANJI_DATA_DIR` to move it.
+`--timeout-graceful-shutdown` lets the server stop while a dashboard is still listening to `/api/events`. Run one server process (no `--workers`): call state lives in memory, mirrored to `server/data/calls.json`. Set `HAANJI_DATA_DIR` to move it.
 
-There is no authentication and CORS is open, so keep it on localhost or behind your own access control. Anyone who can reach it can read transcripts and spend your credits.
+### Security settings
+
+Set these as environment variables. With none set the app is in demo mode: anyone who can reach it can read transcripts, so keep it on localhost or set an owner token.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `HAANJI_OWNER_TOKEN` | unset (open) | Every `/api/*` route needs the header `X-Owner-Token`, except the ones a caller uses: `POST /api/calls`, `POST /api/calls/{id}/turn`, `POST /api/calls/{id}/end` and `/api/demo/*`. `/api/events` also accepts `?token=`. |
+| `HAANJI_ALLOWED_ORIGINS` | unset (same origin only) | Comma-separated origins allowed to call the API from a browser (CORS). |
+| `HAANJI_MAX_CALLS_PER_IP_HOUR` | `10` | New calls one address may start per hour, then `429`. |
+| `HAANJI_MAX_CALLS_PER_DAY` | `150` | New calls in any 24 hours, from everyone, then `429`. |
+
+The dashboard in `web/` does not send the token yet (nor show `summary_status` or `failed` lines): until it does, setting a token leaves `/dashboard` unable to load calls.
+
+Behind a reverse proxy, run uvicorn with `--proxy-headers --forwarded-allow-ips=<proxy address>` so the per-address cap sees the real caller.
 
 Tests (Sarvam calls are mocked, no key needed):
 
@@ -54,8 +67,9 @@ In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `p
 
 | Product | API | Job in Haan Ji |
 |---|---|---|
-| Saaras v4 (speech-to-text) | `POST /speech-to-text` | Transcribes each caller turn and detects the language |
-| sarvam-105b (chat) | `POST /v1/chat/completions` | Holds the conversation, writes who / what / two-line summary, backup judge |
+| Saaras v4 (speech-to-text) | `POST /speech-to-text` | Transcribes each caller turn and detects the language, with scam words passed as `keyterms` |
+| sarvam-105b-conversations (chat) | `POST /v1/chat/completions` | Holds the conversation |
+| sarvam-105b (chat) | `POST /v1/chat/completions` | Writes who / what / two-line summary, backup judge |
 | Sarvam Prism (Decisions API) | `POST /v2/systemone` | Live scam risk and its reason on every turn; final genuine / spam / scam verdict with probabilities |
 | Sarvam Translate (Mayura v1) | `POST /translate` | Puts the owner's message into the caller's language |
 | Bulbul v3 (text-to-speech) | `POST /text-to-speech` | Speaks the agent's replies, cached by text and language |
@@ -87,10 +101,13 @@ The model is chosen by `SARVAM_EXPRESSIVE_TTS_MODEL` (environment or `.env`). Wi
 
 | Method and path | Request | Response |
 |---|---|---|
-| `POST /api/calls` | none | `{call_id, reply_text, reply_audio_b64, language}` (greeting: "Haan ji, kaun bol raha hai?") |
+| `POST /api/calls` | none | `{call_id, reply_text, reply_audio_b64, language}` (greeting: "Haan ji, main Kavalis AI assistant bol rahi hoon. Kaun bol raha hai?") |
 | `POST /api/calls/{id}/turn` | multipart field `audio` (webm/opus or wav, up to 30 s) | `{caller_text, language, reply_text, reply_audio_b64, done}` |
 | `POST /api/calls/{id}/owner_message` | JSON `{text}`, up to 500 characters | `call` |
-| `POST /api/calls/{id}/end` | none | `call` |
+| `POST /api/calls/{id}/end` | none | `call`; with an owner token set, a request without it gets only `{call_id, status}` |
+| `POST /api/calls/{id}/hangup` | `{}` | `call` (owner). The caller's next turn is answered with a warning in their language and `done: true` |
+| `POST /api/calls/{id}/summary/retry` | none | `call`, with the summary written again if it had failed |
+| `GET /api/events` | none (`?token=` when an owner token is set) | Server-Sent Events: `event: call` with `data: <call>` on every change, and a comment every 15 s of quiet |
 | `GET /api/calls` | none | `[call]`, newest first |
 | `GET /api/calls/{id}` | none | `call` |
 | `POST /api/calls/{id}/briefing` | JSON `{language: "hi-IN" \| "te-IN" \| "ta-IN"}` | `{text, audio_b64, mime, language}` |
@@ -104,13 +121,22 @@ call = {
   pending_owner_messages: [{text, ts}],
   summary: null | {who, what, verdict: "genuine" | "spam" | "scam",
                    confidence: {genuine, spam, scam}, two_line},
+  summary_status: "pending" | "ready" | "empty" | "failed",
+  ended_by: "owner" | "caller" | null,   // null while live, and when the agent said goodbye
+  hangup_requested: bool,
   briefings?: {<language>: {text, audio, mime, voice}}   // once a briefing has been made
 }
 ```
 
+- The caller's words are in the transcript as soon as speech-to-text finishes, and `live_risk` as soon as Prism does, both before the reply is ready. If the turn then fails, the line is removed again.
 - `live_risk` is `null` until the first caller turn with words. If Prism fails, the last value stays and the turn carries on.
-- `owner_message` queues the message and waits for any turn in progress. The next turn's `reply_text` is the translated message, and the transcript gets an `owner` line (as typed) followed by the `agent` line (as spoken). If translating or speaking it fails, the agent replies as usual and the message stays in `pending_owner_messages` for the next turn. A message still pending when the call ends was never delivered.
+- Prism runs alongside the reply, so its score makes the agent careful from the next turn. For the current turn, a local keyword check (OTP, PIN, AnyDesk, `*401#`, "kisi ko mat batana", …) does that.
+- `owner_message` queues the message and returns at once, also during a turn. The next turn's `reply_text` is the message in the caller's language (translated unless it is visibly in it already), and the transcript gets an `owner` line (as typed) followed by the `agent` line (as spoken). If translating or speaking it fails, the agent replies as usual and the message is retried on the next turn, at most twice. After that it leaves the queue and appears in the transcript as an `owner` line with `failed: true`; it was never spoken. A message still pending when the call ends was never delivered either.
 - `reply_audio_b64` is a base64 wav. `language` is a BCP-47 code such as `hi-IN`. `started_at` and `ts` are ISO 8601 UTC.
-- `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then returns the call with its summary, waiting until it is ready.
-- `summary` is `null` while the call is live, briefly after `done` while it is being written, if the caller never said anything, or if Sarvam failed. In the last case, call `/end` again to retry.
-- Errors: `404` unknown call, `409` turn or owner message on an ended call or a briefing before there is a summary, `400` unknown comparison sample, `503` comparison without the latest model configured, `400`/`413` empty or oversized audio, `400`/`422` empty or too long owner message, `429` three owner messages already waiting, `502` a Sarvam call failed (the turn was not saved, so it can be retried).
+- `live_risk.reason` names the most serious sign Prism sees: OTP/PIN, money, identity details, threats, an unproven official claim, a sales pitch, a doorstep delivery OTP (uncertain: the agent asks which shop and what item, and the scam score is held at 0.45 unless anything else is wrong), secrecy or isolation, a remote-access app, a call-forwarding code, a "safe custody" account, entering a PIN to receive money, or a contraband parcel.
+- A call gets at most 12 turns, counting silent and failed ones: the last is answered with a goodbye and ends it. `/end` tries a failed summary at most three times in all; `/summary/retry` always tries.
+- `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then waits until the summary is ready.
+- `summary` is `null` unless `summary_status` is `ready`. `pending`: the call is live or the summary is being written. `empty`: the caller never said anything. `failed`: writing it went wrong or was interrupted by a restart; use `/summary/retry` (or `/end` again).
+- `GET` responses under `/api/calls` carry `Cache-Control: no-store`.
+- Errors: `404` unknown call, `409` turn, owner message or hang-up on an ended call (and summary retry on a live one), `409` a briefing before there is a summary, `400` unknown comparison sample, `503` comparison without the latest model configured, `400`/`413` empty or oversized audio, `400`/`422` empty or too long owner message, `429` three owner messages already waiting, `502` `Sarvam request failed (HTTP n)`: the turn was not saved, so it can be retried, and what Sarvam answered is only in the server log.
+- The caller's words reach the models inside `<caller_utterance>` tags, marked as untrusted data. A model reply that is not the JSON asked for is never spoken: a set line is used instead.

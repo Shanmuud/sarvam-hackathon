@@ -1,4 +1,4 @@
-"""API tests. Every Sarvam HTTP call is faked at requests.post; no key or network needed."""
+"""API tests. Every Sarvam HTTP call is faked at the shared session; no key or network needed."""
 import base64
 import json
 
@@ -15,7 +15,7 @@ WAV = b"RIFF0000WAVEfake"
 WEBM = b"\x1a\x45\xdf\xa3fake-webm"
 CALL_KEYS = {
     "call_id", "started_at", "status", "language", "transcript", "summary",
-    "live_risk", "pending_owner_messages",
+    "live_risk", "pending_owner_messages", "summary_status", "ended_by", "hangup_requested",
 }
 
 
@@ -30,10 +30,11 @@ class Response:
 
 
 class FakeSarvam:
-    """Stands in for requests.post. Change the attributes to steer a test."""
+    """Stands in for the shared session's post. Change the attributes to steer a test."""
 
     def __init__(self):
         self.requests = []
+        self.hooks = {}  # path -> called before that request is answered, to hold it up
         self.transcript = "मैं रमेश, कूरियर लाया हूँ"
         self.language = "hi-IN"
         self.reply = {"reply": "जी, किस लिए फ़ोन किया?", "done": False}
@@ -54,6 +55,8 @@ class FakeSarvam:
         path = url.removeprefix(sarvam.API)
         assert headers == {"api-subscription-key": "test-key"}
         self.requests.append((path, json, files, data))
+        if path in self.hooks:
+            self.hooks[path](json)
         if path == "/text-to-speech":
             audio = f"{json['target_language_code']}:{json['text']}".encode()
             rejected = self.unspeakable is not None and self.unspeakable in json["text"]
@@ -104,7 +107,7 @@ def _dumps(value):
 def fake(monkeypatch):
     fake = FakeSarvam()
     monkeypatch.setenv("SARVAM_API_KEY", "test-key")
-    monkeypatch.setattr(requests, "post", fake.post)
+    monkeypatch.setattr(sarvam._session, "post", fake.post)
     return fake
 
 
@@ -126,9 +129,9 @@ def say(client, call_id, audio=WAV):
 def test_start_greets_and_caches_tts(client, fake):
     first, second = start(client), start(client)
     assert set(first) == {"call_id", "reply_text", "reply_audio_b64", "language"}
-    assert first["reply_text"] == "Haan ji, kaun bol raha hai?"
+    assert first["reply_text"] == agent.GREETING
     assert first["language"] == "hi-IN"
-    assert base64.b64decode(first["reply_audio_b64"]).decode() == "hi-IN:Haan ji, kaun bol raha hai?"
+    assert base64.b64decode(first["reply_audio_b64"]).decode() == f"hi-IN:{agent.GREETING}"
     assert first["call_id"] != second["call_id"]
     assert fake.count("/text-to-speech") == 1
 
@@ -251,7 +254,7 @@ def test_bad_requests(client, fake):
     assert say(client, call_id, b"").status_code == 400
 
 
-def test_static_pages_and_cors(fake, tmp_path):
+def test_static_pages(fake, tmp_path):
     web = tmp_path / "web"
     for page in ("caller", "dashboard"):
         (web / page).mkdir(parents=True)
@@ -260,8 +263,6 @@ def test_static_pages_and_cors(fake, tmp_path):
     assert "caller" in client.get("/caller").text
     assert "dashboard" in client.get("/dashboard").text
     assert client.get("/api/calls").json() == []
-    r = client.get("/api/calls", headers={"Origin": "http://elsewhere.test"})
-    assert r.headers["access-control-allow-origin"] == "*"
 
 
 def get_call(client, call_id):
@@ -322,6 +323,7 @@ def test_risky_call_makes_the_agent_verify(client, fake):
     assert "verification question" not in fake.bodies("/v1/chat/completions")[-1]["messages"][0]["content"]
 
     fake.risk, fake.flag = {"genuine": 0.4, "spam": 0.1, "scam": 0.5}, "money"
+    say(client, call_id)
     say(client, call_id)
     system = fake.bodies("/v1/chat/completions")[-1]["messages"][0]["content"]
     assert "verification question" in system and "asked for money" in system
@@ -443,6 +445,7 @@ def test_verification_starts_on_a_high_or_jumping_score(client, fake, scores, ve
     for scam in scores:
         fake.risk = scam_score(scam)
         say(client, call_id)
+    say(client, call_id)  # the turn after the score came in
     assert ("verification question" in system_prompt(fake)) is verifies
 
 
@@ -460,6 +463,7 @@ def test_missing_prism_flag_leaves_the_reason_empty(client, fake):
     call_id = start(client)["call_id"]
     say(client, call_id)
     assert get_call(client, call_id)["live_risk"]["reason"] == ""
+    say(client, call_id)
     assert "possible scam" in system_prompt(fake)
 
 
@@ -584,7 +588,7 @@ def test_unusable_chat_reply_fails_the_turn(client, fake, reply):
     call_id = start(client)["call_id"]
     r = say(client, call_id)
     assert r.status_code == 502
-    assert r.json() == {"detail": "Sarvam API call failed"}
+    assert r.json() == {"detail": "Sarvam request failed"}
     assert len(get_call(client, call_id)["transcript"]) == 1
 
 
@@ -652,7 +656,7 @@ def test_rejected_upload_that_cannot_be_converted_is_502(client, fake, monkeypat
     call_id = start(client)["call_id"]
     r = say(client, call_id, WEBM)
     assert r.status_code == 502
-    assert r.json() == {"detail": "Sarvam API call failed"}
+    assert r.json() == {"detail": "Sarvam request failed (HTTP 400)"}
     assert fake.count("/speech-to-text") == 1
 
 
@@ -677,7 +681,7 @@ def test_missing_api_key_is_502_without_leaking(client, fake, env_file, content)
         env_file.write_text(content, encoding="utf-8")
     r = client.post("/api/calls")
     assert r.status_code == 502
-    assert r.json() == {"detail": "Sarvam API call failed"}
+    assert r.json() == {"detail": "Sarvam request failed"}
     assert fake.requests == []
 
 
