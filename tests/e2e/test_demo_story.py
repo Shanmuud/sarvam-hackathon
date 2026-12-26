@@ -46,8 +46,10 @@ def test_both_phones_tell_the_same_story_at_the_same_time(page, base_url):
     )
     assert classes == [f"line-{who}" for who, _, _ in STORY]
     expect(page.locator("#note")).to_contain_text("Mock call finished", timeout=15_000)
-    for product in ("saaras", "llm", "tts", "prism", "translate"):
+    for product in ("saaras", "llm", "bulbul", "prism", "translate"):
         expect(page.locator(f"[data-product='{product}']")).to_have_attribute("data-lit", "true")
+    # Nothing in the mock call is spoken by the latest model.
+    expect(page.locator("[data-product='tts']")).to_have_attribute("data-lit", "false")
     expect(page.locator("#latency")).to_contain_text("ms (simulated)")
 
     if not any(CALLER_1 in script.read_text(encoding="utf-8") for script in DASHBOARD.glob("*.js")):

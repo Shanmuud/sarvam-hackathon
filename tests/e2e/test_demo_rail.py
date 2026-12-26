@@ -17,7 +17,7 @@ from tests.e2e.test_demo_fakes import base_url, browser, page, spy  # noqa: E402
 
 expect = playwright_api.expect
 
-PRODUCTS = ("saaras", "llm", "tts", "prism", "translate")
+PRODUCTS = ("saaras", "llm", "bulbul", "tts", "prism", "translate")
 COMPARE = "**/api/demo/tts-compare*"
 
 
@@ -45,13 +45,13 @@ def fake_compare(route):
     }))
 
 
-def test_the_rail_names_the_five_products_between_the_phones(page, base_url):
+def test_the_rail_names_each_product_between_the_phones(page, base_url):
     page.goto(f"{base_url}/demo/")
 
     pills = page.locator(".rail [data-product]")
 
-    expect(pills).to_have_count(5)
-    for name in ("Saaras", "Sarvam-105B", "Sarvam's latest TTS model", "Prism", "Translate"):
+    expect(pills).to_have_count(6)
+    for name in ("Saaras", "Sarvam-105B", "Bulbul v3", "Sarvam's latest TTS model", "Prism", "Translate"):
         expect(page.locator(".rail .products")).to_contain_text(name)
     for product in PRODUCTS:
         expect(lit(page, product)).to_have_attribute("data-lit", "false")
@@ -62,7 +62,7 @@ def test_pills_light_as_a_live_call_uses_each_product(page, base_url):
     caller = page.frame_locator("#callerFrame")
     caller.locator("[data-scenario='delivery']").click()
 
-    expect(lit(page, "tts")).to_have_attribute("data-lit", "true", timeout=15_000)  # the greeting
+    expect(lit(page, "bulbul")).to_have_attribute("data-lit", "true", timeout=15_000)  # the greeting
     expect(lit(page, "saaras")).to_have_attribute("data-lit", "false")
     for product in ("saaras", "llm", "prism"):
         expect(lit(page, product)).to_have_attribute("data-lit", "true", timeout=30_000)
@@ -74,6 +74,8 @@ def test_pills_light_as_a_live_call_uses_each_product(page, base_url):
     page.request.post(f"{base_url}/api/calls/{call_id}/owner_message", data={"text": "Call back later"})
 
     expect(lit(page, "translate")).to_have_attribute("data-lit", "true", timeout=30_000)
+    # Live replies are Bulbul v3, so a whole call never credits the latest model.
+    expect(lit(page, "tts")).to_have_attribute("data-lit", "false")
 
     page.click("#restart")
 
@@ -312,3 +314,55 @@ def test_only_a_real_playback_failure_is_reported(page, base_url, error, message
     page.wait_for_timeout(200)
 
     expect(page.locator("#compareStatus")).to_have_text(message)
+
+
+PLAYS = "() => { HTMLMediaElement.prototype.play = function () { return Promise.resolve(); }; }"
+# The parent briefing is an audio element on the owner's dashboard, in a .briefing box.
+BRIEFING_PLAYS = """() => {
+  const box = document.createElement('div');
+  box.className = 'briefing';
+  const audio = document.createElement('audio');
+  box.append(audio);
+  document.body.append(box);
+  audio.dispatchEvent(new Event('playing'));
+}"""
+
+
+def owner_frame(page):
+    page.frame_locator("#ownerFrame").locator("body").wait_for()
+    return page.frame(url=re.compile(r"/dashboard/"))
+
+
+def test_only_the_latest_voice_in_the_comparison_credits_the_latest_model(page, base_url):
+    page.route(COMPARE, fake_compare)
+    page.goto(f"{base_url}/demo/")
+    expect(page.locator("#playA")).to_be_enabled()
+    page.evaluate(PLAYS)
+
+    page.click("#playA")
+    page.wait_for_timeout(200)
+    expect(lit(page, "tts")).to_have_attribute("data-lit", "false")
+
+    page.click("#playB")
+    expect(lit(page, "tts")).to_have_attribute("data-lit", "true")
+
+
+def test_playing_the_parent_briefing_credits_the_latest_model(page, base_url):
+    page.route(COMPARE, fake_compare)
+    page.goto(f"{base_url}/demo/")
+    expect(page.locator("#playB")).to_be_enabled()
+
+    owner_frame(page).evaluate(BRIEFING_PLAYS)
+
+    expect(lit(page, "tts")).to_have_attribute("data-lit", "true")
+
+
+def test_a_briefing_is_not_credited_when_the_latest_model_is_not_configured(page, base_url):
+    page.route(COMPARE, lambda route: route.fulfill(status=503, body="not configured"))
+    with page.expect_response(COMPARE):
+        page.goto(f"{base_url}/demo/")
+
+    owner_frame(page).evaluate(BRIEFING_PLAYS)
+    page.wait_for_timeout(200)
+
+    expect(lit(page, "tts")).to_have_attribute("data-lit", "false")

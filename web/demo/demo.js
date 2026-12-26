@@ -52,9 +52,10 @@
 
   /* ---------- product rail ---------- */
 
-  // What the caller page reports, and the product that event proves was used.
+  // What the caller page reports, and the product that event proves was used. Replies are Bulbul v3
+  // (server/sarvam.py). The latest model is credited only when audio it made plays: see below.
   const PRODUCT_FOR = {
-    upload: 'saaras', reply: 'llm', playback: 'tts', live_risk: 'prism', owner_relayed: 'translate',
+    upload: 'saaras', reply: 'llm', playback: 'bulbul', live_risk: 'prism', owner_relayed: 'translate',
   };
 
   function setPill(pill, lit) {
@@ -160,7 +161,9 @@
     button.addEventListener('click', () => {
       const clip = samples[chosen][key];
       voice.src = `data:${clip.mime};base64,${clip.audio_b64}`;
-      voice.play().catch((error) => {
+      voice.play().then(() => {
+        if (key === 'b') lightPill('tts');
+      }).catch((error) => {
         if (error.name === 'AbortError') return; // The other voice was chosen while this one loaded.
         console.warn('Could not play the voice sample:', error.message);
         $('compareStatus').textContent = 'This browser could not play the sample.';
@@ -184,6 +187,13 @@
   window.addEventListener('blur', dismiss);
   for (const query of [column, roomy]) {
     query.addEventListener('change', () => { compare.open = roomy.matches; });
+  }
+
+  // The parent briefing plays on the owner's dashboard, in its .briefing box. It is the latest model
+  // only where the server has one, which a loaded comparison shows.
+  function creditBriefing(event) {
+    if (mock || !Object.keys(samples).length) return;
+    if (event.target.closest('.briefing')) lightPill('tts');
   }
 
   /* ---------- the mock caller ---------- */
@@ -267,6 +277,9 @@
         playCaller(mine);
       }
     };
+
+    // Media events do not bubble, so this listens on the way down.
+    ownerFrame.onload = () => ownerFrame.contentDocument.addEventListener('playing', creditBriefing, true);
 
     for (const frame of [callerFrame, ownerFrame]) {
       // replace() keeps frame reloads out of the browser's Back history.

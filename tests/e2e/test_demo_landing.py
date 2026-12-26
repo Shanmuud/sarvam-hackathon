@@ -2,6 +2,8 @@
 import pathlib
 import re
 
+from server import sarvam
+
 HTML = (pathlib.Path(__file__).resolve().parents[2] / "web" / "index.html").read_text(encoding="utf-8")
 TEXT = " ".join(re.sub(r"<[^>]+>", " ", HTML).split())
 
@@ -38,3 +40,11 @@ def test_the_page_attributes_no_timing_to_the_latest_model():
 def test_the_page_states_no_statistics():
     # The ticket allows a figure only beside a source link, and the page cites none.
     assert not re.search(r"\d+(\.\d+)?\s*%|₹\s*\d|\bcrore\b|\blakh\b", TEXT)
+
+
+def test_the_demo_names_the_model_that_speaks_live_replies():
+    demo = (pathlib.Path(__file__).resolve().parents[2] / "web" / "demo" / "index.html").read_text(encoding="utf-8")
+
+    assert sarvam.TTS_MODEL == "bulbul:v3"  # a new live model needs a new label
+    assert "<strong>Bulbul v3</strong>" in demo
+    assert "scammer" not in demo  # one sample caller is a genuine delivery
