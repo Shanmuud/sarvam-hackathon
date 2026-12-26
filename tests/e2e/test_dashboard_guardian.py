@@ -1673,6 +1673,21 @@ def test_text_is_large_enough_to_read(page, serve):
     assert small == []
 
 
+def test_reading_text_is_body_size(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call("live", status="live", verdict=None))
+    backend.put(make_call("old"))
+    open_dashboard(page, base_url)
+    open_history(page)
+    expect(page.locator(".evidence-text").first).to_be_visible()
+
+    small = page.evaluate("""() => [...document.querySelectorAll(
+            '#alert-body, .bubble, .facts, .facts *, .evidence-text, .row-line, .safety')]
+        .filter((node) => node.checkVisibility() && parseFloat(getComputedStyle(node).fontSize) < 16)
+        .map((node) => `${node.id || node.className || node.tagName} ${getComputedStyle(node).fontSize}`)""")
+    assert small == []
+
+
 def test_the_locked_screen_has_no_history_heading(page, serve):
     backend, base_url = serve()
     backend.failing["calls"] = 401
