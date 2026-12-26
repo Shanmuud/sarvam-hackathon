@@ -1,0 +1,15 @@
+.git
+**/.env
+**/.env.*
+**/data
+**/__pycache__
+**/*.pyc
+.venv
+venv
+.claude
+.pytest_cache
+# Tests and their browser artifacts, and screenshots kept for review
+tests
+docs
+web/dashboard/screenshots
+web/demo/screenshots
