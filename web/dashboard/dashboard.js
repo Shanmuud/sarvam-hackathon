@@ -963,22 +963,47 @@ function setupNotifications() {
 
 /* ---------- server ---------- */
 
-// ?token= seeds the owner token once, then leaves the address bar.
+let ownerToken = readStored(TOKEN_KEY);
+let linkToken = null; // From a link, not saved: tried only if the saved token is refused.
+let events = null;
+
+function useToken(token) {
+  ownerToken = token;
+  writeStored(TOKEN_KEY, token);
+}
+
+// ?token= leaves the address bar at once. It cannot push out a saved token that still works.
 function seedToken() {
   const url = new URL(location.href);
   const token = url.searchParams.get('token');
-  if (!token) return readStored(TOKEN_KEY);
-  writeStored(TOKEN_KEY, token);
+  if (!token) return;
   url.searchParams.delete('token');
   history.replaceState(history.state, '', url);
-  return token;
+  if (ownerToken) linkToken = token;
+  else useToken(token);
 }
 
-const ownerToken = seedToken();
+seedToken();
 
-async function api(path, { method = 'GET', body, timeout = 5000 } = {}) {
+async function api(path, options) {
+  const sent = ownerToken;
+  try {
+    return await request(path, sent, options);
+  } catch (error) {
+    if (error.status !== 401) throw error;
+    if (linkToken && sent === ownerToken) {
+      useToken(linkToken);
+      linkToken = null;
+      if (events) watchEvents(); // the open stream still carries the refused token
+    }
+    if (sent === ownerToken) throw error;
+    return request(path, ownerToken, options);
+  }
+}
+
+async function request(path, token, { method = 'GET', body, timeout = 5000 } = {}) {
   const headers = {};
-  if (ownerToken) headers['X-Owner-Token'] = ownerToken;
+  if (token) headers['X-Owner-Token'] = token;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const response = await fetch(path, {
     method,
@@ -1092,8 +1117,11 @@ async function refresh() {
 
 function watchEvents() {
   if (document.body.classList.contains('no-events') || !('EventSource' in window)) return;
+  events?.close();
+  streaming = false;
+  $('stream').hidden = true;
   const query = ownerToken ? `?token=${encodeURIComponent(ownerToken)}` : '';
-  const events = new EventSource(`/api/events${query}`);
+  events = new EventSource(`/api/events${query}`);
 
   events.addEventListener('open', () => {
     streaming = true;

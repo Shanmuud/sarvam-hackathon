@@ -24,6 +24,7 @@ playwright_api = pytest.importorskip("playwright.sync_api", reason="Playwright i
 import uvicorn  # noqa: E402
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.responses import StreamingResponse  # noqa: E402
+from fastapi.responses import JSONResponse
 
 from server import sarvam  # noqa: E402
 from server.app import create_app  # noqa: E402
@@ -62,6 +63,7 @@ class Backend:
 
     def __init__(self):
         self.calls: list[dict] = []
+        self.token: str | None = None  # set it to refuse every other owner token
         self.requests: list[dict] = []
         self.streams: list[queue.Queue] = []
         self.gone: set[str] = set()  # features that are routed but answer 404
@@ -104,6 +106,10 @@ def build_app(backend: Backend, data_dir, features) -> FastAPI:
             "method": request.method, "path": request.url.path, "query": dict(request.query_params),
             "token": request.headers.get("x-owner-token"),
         })
+        if backend.token and request.url.path.startswith("/api/"):
+            given = request.headers.get("x-owner-token") or request.query_params.get("token")
+            if given != backend.token:
+                return JSONResponse({"detail": "Owner token required"}, status_code=401)
         return await call_next(request)
 
     @app.get("/api/calls")
@@ -366,6 +372,50 @@ def test_the_token_is_kept_and_sent_with_every_request(page, serve):
     assert events and all(r["query"] == {"token": "s3cret"} for r in events)
     assert all(r["token"] == "s3cret" for r in api if r["path"] != "/api/events")
     assert backend.posts("/briefing")
+
+
+def saved_token(page):
+    return page.evaluate("localStorage.getItem('haanjiOwnerToken')")
+
+
+def test_a_link_cannot_replace_a_saved_token_that_works(page, serve):
+    backend, base_url = serve()
+    backend.token = "s3cret"
+    open_dashboard(page, base_url, "?token=s3cret")
+    expect(page.locator("#stream")).to_be_visible()
+    backend.requests.clear()
+
+    open_dashboard(page, base_url, "?token=someone-elses")
+
+    expect(page.locator("#stream")).to_be_visible()
+    expect(page).to_have_url(f"{base_url}/dashboard/")
+    assert saved_token(page) == "s3cret"
+    api = [r for r in backend.requests if r["path"].startswith("/api/")]  # not the page load itself
+    assert api and not [r for r in api if "someone-elses" in (r["token"], r["query"].get("token"))]
+
+
+def test_a_link_replaces_a_saved_token_that_is_refused(page, serve):
+    backend, base_url = serve()
+    backend.token = "old"
+    open_dashboard(page, base_url, "?token=old")
+    expect(page.locator("#stream")).to_be_visible()
+    backend.token = "new"
+
+    open_dashboard(page, base_url, "?token=new")
+
+    expect(page.locator("#locked")).to_be_hidden()
+    expect(page.locator("#stream")).to_be_visible()  # the event stream was reopened with it
+    expect(page).to_have_url(f"{base_url}/dashboard/")
+    assert saved_token(page) == "new"
+
+
+def test_the_token_link_is_not_left_in_history(page, serve):
+    _, base_url = serve()
+    open_dashboard(page, base_url, "?token=s3cret")
+
+    page.go_back()
+
+    expect(page).to_have_url("about:blank")
 
 
 def test_a_refused_token_says_what_is_needed(page, serve):
@@ -1686,6 +1736,45 @@ def test_reading_text_is_body_size(page, serve):
         .filter((node) => node.checkVisibility() && parseFloat(getComputedStyle(node).fontSize) < 16)
         .map((node) => `${node.id || node.className || node.tagName} ${getComputedStyle(node).fontSize}`)""")
     assert small == []
+
+
+def large_text_on_a_small_phone(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call("old", scam=0.05, verdict="genuine"))
+    backend.put(make_call("live", status="live", verdict=None))
+    page.set_viewport_size({"width": 320, "height": 568})
+    open_dashboard(page, base_url)
+    expect(page.locator(".say input")).to_be_visible()
+    page.add_style_tag(content="html { font-size: 200% }")
+
+
+def test_the_history_tag_stays_inside_its_card_at_double_text_size(page, serve):
+    large_text_on_a_small_phone(page, serve)
+    right = "node => node.getBoundingClientRect().right"
+
+    tag = page.locator("#history .verdict.small").first.evaluate(right)
+    assert tag <= page.locator("#history .history-item").first.evaluate(right)
+
+
+def test_the_message_box_stays_wide_enough_at_double_text_size(page, serve):
+    large_text_on_a_small_phone(page, serve)
+
+    assert page.locator(".say input").bounding_box()["width"] >= 150
+
+
+def test_wrapped_quick_replies_do_not_turn_into_ovals(page, serve):
+    large_text_on_a_small_phone(page, serve)
+
+    radius = page.locator(".quick-reply").first.evaluate(
+        "node => parseFloat(getComputedStyle(node).borderTopLeftRadius)")
+    assert radius <= 24
+
+
+def test_the_logo_initials_stay_in_their_square_at_double_text_size(page, serve):
+    large_text_on_a_small_phone(page, serve)
+
+    assert page.locator(".logo").evaluate(
+        "node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight")
 
 
 def test_the_locked_screen_has_no_history_heading(page, serve):
