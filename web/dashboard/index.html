@@ -7,18 +7,24 @@
   <title>Haan Ji · Call dashboard</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d9488'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-family='system-ui,sans-serif' font-size='30' font-weight='700' fill='%23fff'%3EHJ%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="dashboard.css">
+  <script src="mock.js" defer></script>
+  <script src="aftercare.js" defer></script>
   <script src="dashboard.js" defer></script>
 </head>
 <body>
   <div id="alert" class="alert" role="alert" hidden>
+    <!-- One scrolling box, most urgent first: what is happening, hang up, then why. -->
     <div class="alert-inner">
       <span class="alert-icon" aria-hidden="true">!</span>
-      <div class="alert-text">
-        <strong id="alert-title">Scam call detected</strong>
-        <span id="alert-body"></span>
-      </div>
-      <button id="alert-view" class="alert-view" type="button">View</button>
+      <strong id="alert-title">Scam call detected</strong>
       <button id="alert-close" class="alert-close" type="button" aria-label="Dismiss alert">×</button>
+      <div class="alert-actions">
+        <button id="hangup" class="alert-hangup hangup-control" type="button" aria-describedby="hangup-note">Warn &amp; hang up</button>
+        <button id="alert-view" class="alert-view" type="button">View</button>
+      </div>
+      <p id="hangup-error" class="hangup-control" hidden></p>
+      <span id="alert-body"></span>
+      <p id="hangup-note" class="hangup-control">Haan Ji will warn the caller and end the call</p>
     </div>
   </div>
 
@@ -30,6 +36,7 @@
         <p>Answers your missed calls</p>
       </div>
       <span id="mock-badge" class="chip" hidden>Demo</span>
+      <span id="stream" class="chip stream" title="Updates arrive as they happen" hidden><span aria-hidden="true">⚡</span> Live</span>
       <span id="status" class="status" data-state="connecting" role="status">Connecting</span>
       <button id="notify" class="notify" type="button" hidden aria-label="Turn on scam alerts" title="Turn on scam alerts">
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 9a6 6 0 1 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7Zm4 11a2 2 0 0 0 4 0"/></svg>
@@ -39,6 +46,11 @@
 
   <main class="layout">
     <div class="column">
+      <section id="locked" class="idle" hidden>
+        <h2>Open your owner link</h2>
+        <p>These calls are private. Open the link that ends in ?token= and your owner token, once on this device.</p>
+      </section>
+
       <section id="live" aria-label="Live call"></section>
 
       <section id="idle" class="idle" hidden>
@@ -54,14 +66,22 @@
     </div>
 
     <div class="column">
-      <section aria-label="Call history">
+      <section id="history-section" aria-label="Call history">
         <h2 class="section-title">History</h2>
         <div id="history" class="history"></div>
-        <p id="history-empty" class="empty">No past calls yet.</p>
+        <p id="history-empty" class="empty" hidden>No past calls yet.</p>
       </section>
     </div>
   </main>
 
-  <div id="toast" class="toast" role="status" hidden></div>
+  <footer class="safety">
+    <span aria-hidden="true">🔒</span>
+    Never share a bank or UPI OTP or PIN on a call, whatever the score says.
+  </footer>
+
+  <!-- Always here, so a screen reader hears what is written into it. -->
+  <p id="announce" class="visually-hidden" role="status"></p>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

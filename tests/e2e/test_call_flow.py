@@ -240,7 +240,7 @@ def test_call_from_fake_microphone_to_dashboard(page, base_url, spy):
     expect(item.locator(".bubble.caller p")).to_have_text(heard)
     if not REAL:
         expect(item.locator(".row-who")).to_have_text("Ramesh")
-        expect(item.locator(".row .verdict")).to_have_text("Genuine")
+        expect(item.locator(".row .verdict")).to_have_text("No scam signals detected")
     _say(f"PROOF dashboard shows the call: {item.locator('.row .verdict').text_content()} - "
          f"{item.locator('.row-who').text_content()}")
     assert spy.real_requests == [], "a Sarvam call is not stubbed and would have spent credits"

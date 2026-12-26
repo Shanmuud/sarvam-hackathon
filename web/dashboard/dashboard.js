@@ -2,6 +2,9 @@
 
 const POLL_MS = 1500;
 const MOCK = new URLSearchParams(location.search).get('mock') === '1';
+const SUMMARY_WAIT_MS = 45000; // After this, "writing the summary" becomes an offer to retry.
+const TOKEN_KEY = 'haanjiOwnerToken';
+const BLOCKED_KEY = 'haanjiBlocked';
 
 const LANGUAGES = {
   as: 'Assamese', bn: 'Bengali', en: 'English', gu: 'Gujarati', hi: 'Hindi',
@@ -9,7 +12,20 @@ const LANGUAGES = {
   pa: 'Punjabi', ta: 'Tamil', te: 'Telugu', ur: 'Urdu',
 };
 
-const VERDICTS = { genuine: 'Genuine', spam: 'Spam', scam: 'Scam' };
+// A verdict never calls a caller safe or genuine: it can only say that nothing was found.
+const VERDICTS = { genuine: 'No scam signals detected', spam: 'Spam', scam: 'Scam' };
+const SHORT_VERDICTS = { ...VERDICTS, genuine: 'No scam signals' };
+
+const SUMMARY_NOTES = {
+  pending: 'Haan Ji is writing the summary',
+  late: 'The summary is taking longer than usual.',
+  failed: 'The summary could not be written.',
+  empty: 'The caller did not say anything, so there is nothing to summarise.',
+};
+const ENDED_BY = {
+  owner: 'You ended this call. Haan Ji warned the caller first.',
+  caller: 'The caller hung up.',
+};
 
 const SPEAKERS = { agent: 'Haan Ji', caller: 'Caller', owner: 'You' };
 
@@ -19,11 +35,15 @@ const QUICK_REPLIES = [
   "Not interested, please don't call again",
 ];
 const MAX_MESSAGE_CHARS = 500;
+const SEND_ERRORS = {
+  409: 'The call has already ended',
+  429: 'Wait until your earlier messages are spoken',
+};
 
 // Live scam score: the meter turns amber at the first, red (with the banner) at the second.
 const RISK_CAUTION = 0.35;
 const RISK_ALERT = 0.7;
-const RISK_LEVELS = { low: 'Low risk', caution: 'Be careful', high: 'Likely scam' };
+const RISK_LEVELS = { low: 'No scam signals detected yet', caution: 'Be careful', high: 'Likely scam' };
 
 /* ---------- small helpers ---------- */
 
@@ -35,6 +55,24 @@ function el(tag, className, text) {
   if (className) node.className = className;
   if (text != null) node.textContent = text;
   return node;
+}
+
+const capitalise = (text) => (text ? text.charAt(0).toUpperCase() + text.slice(1) : '');
+
+function readStored(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Private mode: the value then lasts for this visit only.
+  }
 }
 
 function languageName(value) {
@@ -85,14 +123,25 @@ let toastTimer;
 function toast(message) {
   const node = $('toast');
   node.textContent = message;
-  node.hidden = false;
+  node.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { node.hidden = true; }, 2600);
+  toastTimer = setTimeout(() => {
+    node.classList.remove('show');
+    node.textContent = '';
+  }, 2600);
 }
 
 /* ---------- shared pieces ---------- */
 
-const blocked = new Set();
+function readBlocked() {
+  try {
+    return new Set(JSON.parse(readStored(BLOCKED_KEY) || '[]'));
+  } catch {
+    return new Set();
+  }
+}
+
+const blocked = readBlocked();
 
 function paintBlock(button) {
   const on = blocked.has(button.dataset.block);
@@ -103,10 +152,13 @@ function paintBlock(button) {
 function actionRow(call) {
   const row = el('div', 'actions');
 
-  const back = el('button', 'btn', 'Call back');
-  back.type = 'button';
-  // The call data carries no phone number, so this cannot dial yet.
-  back.addEventListener('click', () => toast('Calling back is not connected yet'));
+  // Offered only when the call carries a number to dial.
+  const number = String(call.caller_number || '').replace(/[^\d+]/g, '');
+  if (number) {
+    const back = el('a', 'btn', 'Call back');
+    back.href = `tel:${number}`;
+    row.append(back);
+  }
 
   const block = el('button', 'btn btn-block');
   block.type = 'button';
@@ -115,11 +167,12 @@ function actionRow(call) {
   block.addEventListener('click', () => {
     const id = block.dataset.block;
     if (blocked.has(id)) blocked.delete(id); else blocked.add(id);
+    writeStored(BLOCKED_KEY, JSON.stringify([...blocked]));
     document.querySelectorAll('[data-block]').forEach(paintBlock);
     toast(blocked.has(id) ? 'Caller blocked' : 'Caller unblocked');
   });
 
-  row.append(back, block);
+  row.append(block);
   return row;
 }
 
@@ -129,7 +182,7 @@ function confidenceBar(summary, verdict) {
 
   const wrap = el('div', 'confidence');
   const head = el('div', 'confidence-head');
-  head.append(el('span', '', 'Confidence'), el('strong', '', `${Math.round(conf[verdict] * 100)}% ${VERDICTS[verdict].toLowerCase()}`));
+  head.append(el('span', '', 'Confidence'), el('strong', '', `${Math.round(conf[verdict] * 100)}% ${SHORT_VERDICTS[verdict].toLowerCase()}`));
 
   const bar = el('div', 'bar');
   bar.setAttribute('aria-hidden', 'true');
@@ -138,40 +191,126 @@ function confidenceBar(summary, verdict) {
     const segment = el('span', `seg seg-${key}`);
     segment.style.width = `${conf[key] * 100}%`;
     bar.append(segment);
-    legend.append(el('span', `key key-${key}`, `${VERDICTS[key]} ${Math.round(conf[key] * 100)}%`));
+    legend.append(el('span', `key key-${key}`, `${SHORT_VERDICTS[key]} ${Math.round(conf[key] * 100)}%`));
   }
 
   wrap.append(head, bar, legend);
   return wrap;
 }
 
+// When each unfinished summary was first seen, and which have waited too long.
+const pendingSince = new Map();
+const overdue = new Set();
+const FORGOTTEN = 'The server no longer has this call.';
+const retrying = new Set();
+const retryErrors = new Map(); // shown under Retry until dismissed, or a retry works
+
+// ready, pending, late, failed or empty. A server without summary_status only gives the summary.
+function summaryState(call) {
+  if (verdictOf(call)) return 'ready';
+  if (retrying.has(call.call_id)) return 'pending'; // even while a poll still says "failed"
+  const status = call.summary_status;
+  if (status === 'empty' || status === 'failed') return status;
+  if (status === 'ready') return 'failed';
+  if (!status && !call.transcript?.some((message) => message.role === 'caller')) return 'empty';
+  if (!pendingSince.has(call.call_id)) pendingSince.set(call.call_id, Date.now());
+  return overdue.has(call.call_id) ? 'late' : 'pending';
+}
+
+function checkOverdue() {
+  let changed = false;
+  for (const [id, since] of pendingSince) {
+    if (overdue.has(id) || Date.now() - since < SUMMARY_WAIT_MS) continue;
+    overdue.add(id);
+    changed = true;
+  }
+  if (changed) paint();
+}
+
+async function retrySummary(call) {
+  const id = call.call_id;
+  if (retrying.has(id)) return;
+  retrying.add(id);
+  retryErrors.delete(id);
+  paint();
+  try {
+    const next = await source.retrySummary(id);
+    pendingSince.delete(id);
+    overdue.delete(id);
+    upsert(next);
+  } catch (error) {
+    console.warn('Could not retry the summary:', error.message);
+    if (!hideIfMissing(error, 'retry')) {
+      retryErrors.set(id, forgotten(error) ? FORGOTTEN : 'Could not retry. Please try again.');
+    }
+  } finally {
+    retrying.delete(id);
+    paint();
+  }
+}
+
+function verdictLabel(call) {
+  const state = summaryState(call);
+  if (state === 'ready') return VERDICTS[verdictOf(call)];
+  return state === 'pending' ? 'Checking' : 'No verdict';
+}
+
+function retryFailure(id) {
+  const box = el('div', 'retry-failure');
+  box.setAttribute('role', 'alert');
+  const dismiss = el('button', 'btn', 'Dismiss');
+  dismiss.type = 'button';
+  dismiss.addEventListener('click', () => {
+    const slot = dismiss.closest('.summary-slot');
+    retryErrors.delete(id);
+    paint();
+    slot?.focus();
+  });
+  box.append(el('p', '', retryErrors.get(id)), dismiss);
+  return box;
+}
+
 function summaryBody(call) {
   const body = el('div', 'summary');
-  const verdict = verdictOf(call);
+  const state = summaryState(call);
 
-  if (!verdict) {
-    const pending = el('p', 'pending', 'Haan Ji is writing the summary');
-    pending.append(el('span', 'dots'));
-    body.append(pending);
-    return body;
+  if (state === 'ready') {
+    const { two_line: twoLine, who, what } = call.summary;
+    if (twoLine) body.append(el('p', 'two-line', twoLine));
+
+    const facts = el('dl', 'facts');
+    for (const [label, value] of [['Who', who], ['What', what]]) {
+      if (!value) continue;
+      facts.append(el('dt', '', label), el('dd', '', value));
+    }
+    body.append(facts);
+
+    const bar = confidenceBar(call.summary, verdictOf(call));
+    if (bar) body.append(bar);
+  } else {
+    const note = el('p', 'pending', SUMMARY_NOTES[state]); // announceSummaries() reads it out
+    if (state === 'pending') note.append(el('span', 'dots'));
+    body.append(note);
   }
 
+  if (state === 'failed' || state === 'late') {
+    const retry = el('button', 'btn retry', 'Retry summary');
+    retry.type = 'button';
+    retry.addEventListener('click', () => {
+      // The button is redrawn away, so the keyboard stays on the card's summary.
+      const slot = retry.closest('.summary-slot');
+      void retrySummary(call);
+      slot?.focus();
+    });
+    body.append(retry);
+    if (retryErrors.has(call.call_id)) body.append(retryFailure(call.call_id));
+  }
+
+  if (ENDED_BY[call.ended_by]) body.append(el('p', 'ended-by', ENDED_BY[call.ended_by]));
   for (const { text } of call.pending_owner_messages || []) {
     body.append(el('p', 'undelivered', `Not delivered before the call ended: ${text}`));
   }
 
-  const { two_line: twoLine, who, what } = call.summary;
-  if (twoLine) body.append(el('p', 'two-line', twoLine));
-
-  const facts = el('dl', 'facts');
-  for (const [label, value] of [['Who', who], ['What', what]]) {
-    if (!value) continue;
-    facts.append(el('dt', '', label), el('dd', '', value));
-  }
-  body.append(facts);
-
-  const bar = confidenceBar(call.summary, verdict);
-  if (bar) body.append(bar);
   body.append(actionRow(call));
   return body;
 }
@@ -179,6 +318,9 @@ function summaryBody(call) {
 // Chat bubbles that only append or patch, so scroll position survives each poll.
 function createTranscript() {
   const box = el('div', 'transcript');
+  box.tabIndex = 0;
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', 'Transcript');
 
   function update(messages = []) {
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
@@ -193,10 +335,12 @@ function createTranscript() {
         box.append(bubble);
         changed = true;
       }
-      if (bubble.dataset.role !== role) {
+      // The server marks an owner reply it could not speak, and gives up on it.
+      const speaker = message.failed ? `${SPEAKERS[role]} · not delivered` : SPEAKERS[role];
+      if (bubble.dataset.role !== role || bubble.firstElementChild.textContent !== speaker) {
         bubble.dataset.role = role;
         bubble.className = `bubble ${role}`;
-        bubble.firstElementChild.textContent = SPEAKERS[role];
+        bubble.firstElementChild.textContent = speaker;
       }
       const text = bubble.lastElementChild;
       if (text.textContent !== message.text) {
@@ -212,7 +356,29 @@ function createTranscript() {
   return { el: box, update };
 }
 
-const signature = (call) => JSON.stringify([call.status, call.summary]);
+// The state of each finished call's summary, to read out what changes. Null until the first list.
+let summaryStates = null;
+
+function announceSummaries(ended) {
+  const first = summaryStates === null;
+  summaryStates ??= new Map();
+  for (const call of ended) {
+    const state = summaryState(call);
+    const before = summaryStates.get(call.call_id);
+    if (before === state) continue;
+    summaryStates.set(call.call_id, state);
+    if (first) continue;
+    // Whoever heard that it was being written, or was not, also hears that it arrived.
+    const arrived = state === 'ready' && ['pending', 'late', 'failed'].includes(before);
+    const note = arrived ? 'The summary is ready.' : SUMMARY_NOTES[state];
+    if (note) $('announce').textContent = note;
+  }
+}
+
+const signature = (call) => JSON.stringify(
+  [call.status, call.summary, summaryState(call), call.ended_by, call.pending_owner_messages,
+    call.caller_number, retryErrors.get(call.call_id)],
+);
 
 /* ---------- live risk and takeover ---------- */
 
@@ -239,19 +405,23 @@ function createRiskMeter() {
 
   const reason = el('p', 'risk-reason');
   box.append(head, meter, reason);
-  box.hidden = true;
 
   function update(risk) {
-    box.hidden = !risk;
-    if (!risk) return;
+    meter.hidden = !risk;
+    if (!risk) {
+      box.dataset.level = 'low';
+      value.textContent = RISK_LEVELS.low;
+      reason.textContent = '';
+      return;
+    }
     const level = riskLevel(risk.scam);
     const text = `${percent(risk.scam)} · ${RISK_LEVELS[level]}`;
     box.dataset.level = level;
     value.textContent = text;
     fill.style.width = percent(risk.scam);
-    reason.textContent = risk.reason || '';
+    reason.textContent = capitalise(risk.reason);
     meter.setAttribute('aria-valuenow', String(Math.round(risk.scam * 100)));
-    meter.setAttribute('aria-valuetext', [text, risk.reason].filter(Boolean).join(', '));
+    meter.setAttribute('aria-valuetext', [text, reason.textContent].filter(Boolean).join(', '));
   }
 
   return { el: box, update };
@@ -277,28 +447,59 @@ function createTakeover(callId, onSent) {
   submit.type = 'submit';
   form.append(input, submit);
 
+  const failure = el('p', 'send-error');
+  failure.setAttribute('role', 'alert');
+  failure.hidden = true;
+  const closing = el('p', 'closing'); // rendered while empty, so its words are announced
+  closing.setAttribute('role', 'status');
+
   const buttons = [submit];
   let sending = false;
 
+  let queued = [];
+
+  // The server says nothing more once a hang up is asked for, so nothing more is offered.
+  // aria-disabled and readOnly rather than disabled, so keyboard focus stays where it was.
+  function paint() {
+    const ending = hangupRequested.has(callId);
+    const note = ending ? 'Ending the call, so nothing more can be said.' : '';
+    if (closing.textContent !== note) closing.textContent = note;
+    box.classList.toggle('ending', ending);
+    input.readOnly = ending;
+    buttons.forEach((button) => button.setAttribute('aria-disabled', String(sending || ending)));
+    for (const { chip, text } of replies) {
+      chip.classList.toggle('queued', !ending && queued.some((message) => message.text === text));
+    }
+    const lead = ending ? 'Not said, the call is ending' : 'Waiting to tell the caller';
+    const lines = queued.map(({ text }) => `${lead}: ${text}`);
+    if (lines.join('\n') !== [...waiting.children].map((line) => line.textContent).join('\n')) {
+      waiting.replaceChildren(...lines.map((line) => el('p', '', line)));
+    }
+  }
+
+  function setSending(on) {
+    sending = on;
+    paint();
+  }
+
   async function send(text) {
-    if (sending || !text) return false;
-    sending = true;
-    buttons.forEach((button) => { button.disabled = true; });
+    if (sending || !text || hangupRequested.has(callId)) return false;
+    setSending(true);
+    failure.hidden = true;
     try {
       // The server answers after any turn in progress, so this can take a few seconds.
-      const call = await sendOwnerMessage(callId, text);
-      toast('Haan Ji will say it in the caller’s language');
+      const call = await source.sendOwnerMessage(callId, text);
+      toast(hangupRequested.has(callId)
+        ? 'The call is ending, so Haan Ji may not say it' : 'Haan Ji will say it in the caller’s language');
       onSent(call);
       return true;
     } catch (error) {
       console.warn('Could not send the message:', error.message);
-      toast(error.status === 409 ? 'The call has already ended'
-        : error.status === 429 ? 'Wait until your earlier messages are spoken'
-          : 'Could not send. Please try again');
+      failure.textContent = SEND_ERRORS[error.status] || 'Could not send. Please try again';
+      failure.hidden = false;
       return false;
     } finally {
-      sending = false;
-      buttons.forEach((button) => { button.disabled = false; });
+      setSending(false);
     }
   }
 
@@ -317,17 +518,89 @@ function createTakeover(callId, onSent) {
     if (await send(text) && input.value.trim() === text) input.value = '';
   });
 
-  box.append(label, chips, form, waiting);
+  box.append(label, chips, form, closing, failure, waiting);
+  box.dataset.takeover = callId;
+  box.paint = paint;
 
-  let seen;
   function update(pending = []) {
-    const next = JSON.stringify(pending);
-    if (seen === next) return;
-    seen = next;
-    waiting.replaceChildren(...pending.map(({ text }) => el('p', '', `Waiting to tell the caller: ${text}`)));
-    for (const { chip, text } of replies) {
-      chip.classList.toggle('queued', pending.some((message) => message.text === text));
+    queued = pending;
+    paint();
+  }
+
+  return { el: box, update };
+}
+
+/* ---------- hang up ---------- */
+
+// The banner and the live card each have a button, so dismissing the banner does not lose it.
+// Both show the same state for a call: asked for or not, and the last error.
+const hangupRequested = new Set();
+const hangupErrors = new Map();
+
+// The banner is a live region, so these write only on a change. A screen reader would
+// read the whole warning again otherwise.
+function paintHangup(button) {
+  const asked = hangupRequested.has(button.dataset.hangup);
+  const label = asked ? 'Ending the call…' : 'Warn & hang up';
+  if (button.textContent !== label) button.textContent = label;
+  if (button.getAttribute('aria-disabled') !== String(asked)) button.setAttribute('aria-disabled', String(asked));
+}
+
+function paintHangupError(node) {
+  const message = hangupErrors.get(node.dataset.hangupError) || '';
+  if (node.textContent !== message) node.textContent = message;
+  if (node.hidden !== !message) node.hidden = !message;
+}
+
+function paintHangups() {
+  document.querySelectorAll('[data-hangup]').forEach(paintHangup);
+  document.querySelectorAll('[data-hangup-error]').forEach(paintHangupError);
+  document.querySelectorAll('[data-takeover]').forEach((box) => box.paint());
+}
+
+async function warnAndHangUp(id) {
+  if (!id || hangupRequested.has(id)) return;
+  hangupRequested.add(id);
+  hangupErrors.delete(id);
+  paintHangups();
+  try {
+    upsert(await source.hangup(id));
+  } catch (error) {
+    console.warn('Could not hang up:', error.message);
+    hangupRequested.delete(id);
+    if (!hideIfMissing(error, 'hangup')) {
+      hangupErrors.set(id, forgotten(error) ? FORGOTTEN : error.status === 409
+        ? 'The call has already ended.' : 'Could not hang up. Please try again.');
+      // A dismissed banner comes back, so nobody thinks the call was ended. Not once it has.
+      const goingOn = error.status !== 409 && !forgotten(error) && calls.get(id)?.status === 'live';
+      if (goingOn && alertLive && alertCallId === id && $('alert').hidden) openAlert();
     }
+    paintHangups();
+  }
+}
+
+function createHangup(callId) {
+  const box = el('div', 'live-hangup hangup-control');
+  const button = el('button', 'btn btn-hangup');
+  button.type = 'button';
+  button.dataset.hangup = callId;
+  const note = el('p', 'hangup-note', 'Haan Ji will warn the caller and end the call');
+  note.id = `hangup-note-${callId}`;
+  button.setAttribute('aria-describedby', note.id);
+  const failure = el('p', 'hangup-failure');
+  failure.setAttribute('role', 'alert');
+  failure.dataset.hangupError = callId;
+  box.append(button, note, failure);
+  box.hidden = true;
+  button.addEventListener('click', () => warnAndHangUp(callId));
+
+  // Once offered it stays until the call ends, even if the score dips.
+  let offered = false;
+  function update(risk) {
+    offered ||= risk?.scam >= RISK_ALERT || hangupRequested.has(callId);
+    box.hidden = !offered;
+    paintHangup(button);
+    paintHangupError(failure);
   }
 
   return { el: box, update };
@@ -353,11 +626,13 @@ function liveCard(call) {
   }
 
   const meter = createRiskMeter();
+  const hangup = createHangup(call.call_id);
   const transcript = createTranscript();
   transcript.el.setAttribute('aria-live', 'polite');
   const turn = el('p', 'turn');
-  const takeover = createTakeover(call.call_id, (next) => update(next));
-  card.append(head, title, wave, meter.el, transcript.el, turn, takeover.el);
+  const takeover = createTakeover(call.call_id, upsert);
+  card.append(head, title, wave, meter.el, hangup.el, transcript.el, turn, takeover.el);
+  card.tabIndex = -1; // takes focus from the banner when there is no hang up button
 
   function tick() {
     timer.textContent = formatElapsed(call.started_at);
@@ -371,6 +646,7 @@ function liveCard(call) {
     turn.textContent = !last ? 'Picking up' : last.role === 'agent' ? 'Caller is speaking' : 'Haan Ji is replying';
     turn.append(el('span', 'dots'));
     meter.update(call.live_risk);
+    hangup.update(call.live_risk);
     transcript.update(call.transcript);
     takeover.update(call.pending_owner_messages);
     tick();
@@ -379,29 +655,38 @@ function liveCard(call) {
   return { el: card, update, tick };
 }
 
+// The slot is redrawn when the call changes. It can take focus when its Retry button goes.
+function summarySlot() {
+  const slot = el('div', 'summary-slot');
+  slot.tabIndex = -1;
+  return slot;
+}
+
 function freshCard(call) {
   const card = el('article', 'card summary-card');
+  card.tabIndex = -1; // takes the keyboard when its warning is closed
   const top = el('div', 'card-top');
   const tag = el('span', 'verdict');
   const meta = el('span', 'meta');
   top.append(tag, meta);
 
-  const slot = el('div');
+  const slot = summarySlot();
+  const aftercare = createAftercare(call.call_id);
   const details = el('details', 'details');
   const transcript = createTranscript();
   details.append(el('summary', '', 'Transcript'), transcript.el);
-  card.append(top, slot, details);
+  card.append(top, slot, aftercare.el, details);
 
   let seen;
   function update(next) {
-    const verdict = verdictOf(next);
-    card.dataset.verdict = verdict || 'pending';
-    tag.textContent = verdict ? VERDICTS[verdict] : 'Checking';
+    card.dataset.verdict = verdictOf(next) || 'pending';
+    tag.textContent = verdictLabel(next);
     meta.textContent = [languageName(next.language), formatWhen(next.started_at)].filter(Boolean).join(' · ');
     if (seen !== signature(next)) {
       seen = signature(next);
       slot.replaceChildren(summaryBody(next));
     }
+    aftercare.update(next, summaryState(next));
     transcript.update(next.transcript);
   }
 
@@ -427,9 +712,10 @@ function historyItem(call) {
 
   const panel = el('div', 'panel');
   panel.hidden = true;
-  const slot = el('div');
+  const slot = summarySlot();
+  const aftercare = createAftercare(call.call_id);
   const transcript = createTranscript();
-  panel.append(slot, el('h3', 'panel-title', 'Transcript'), transcript.el);
+  panel.append(slot, aftercare.el, el('h3', 'panel-title', 'Transcript'), transcript.el);
   item.append(toggle, panel);
 
   toggle.addEventListener('click', () => {
@@ -439,9 +725,8 @@ function historyItem(call) {
 
   let seen;
   function update(next) {
-    const verdict = verdictOf(next);
-    item.dataset.verdict = verdict || 'pending';
-    tag.textContent = verdict ? VERDICTS[verdict] : 'Checking';
+    item.dataset.verdict = verdictOf(next) || 'pending';
+    tag.textContent = verdictLabel(next);
     who.textContent = next.summary?.who || 'Unknown caller';
     line.textContent = next.summary?.what || next.transcript?.at(-1)?.text || '';
     when.textContent = formatWhen(next.started_at);
@@ -450,6 +735,7 @@ function historyItem(call) {
       seen = signature(next);
       slot.replaceChildren(summaryBody(next));
     }
+    aftercare.update(next, summaryState(next));
     transcript.update(next.transcript);
   }
 
@@ -493,16 +779,24 @@ function render(calls) {
   const fresh = ended.filter((c) => !alreadyEnded.has(c.call_id));
   const past = ended.filter((c) => alreadyEnded.has(c.call_id));
 
+  // The server remembers a hang up that was asked for, also across a reload.
+  for (const call of live) if (call.hangup_requested) hangupRequested.add(call.call_id);
+  // A live card that ends is replaced, so the keyboard follows the call to its new place.
+  const held = [...liveViews].find(([, view]) => view.el.contains(document.activeElement))?.[0];
   syncList($('live'), liveViews, live, liveCard);
   syncList($('fresh'), freshViews, fresh, freshCard);
   syncList($('history'), historyViews, past, historyItem);
 
+  announceSummaries(ended);
   $('idle').hidden = live.length > 0 || fresh.length > 0;
   $('fresh-section').hidden = fresh.length === 0;
   $('history-empty').hidden = past.length > 0;
   setStatus(live.length ? 'live' : 'ready', live.length ? 'On a call' : 'On duty');
 
+  if (held && !liveViews.has(held)) focusCall(held); // only now is the new card shown
+  updateAlert(calls);
   checkForScams(calls);
+  paintHangups();
 }
 
 function setStatus(state, label) {
@@ -510,6 +804,17 @@ function setStatus(state, label) {
   node.dataset.state = state;
   if (node.textContent !== label) node.textContent = label;
 }
+
+/* ---------- safety footer ---------- */
+
+// With very large text on a small screen the pinned line would hide the page, so it scrolls with it.
+function fitSafetyLine() {
+  const footer = document.querySelector('.safety');
+  footer.classList.toggle('in-flow', footer.offsetHeight > window.innerHeight / 4);
+}
+
+new ResizeObserver(fitSafetyLine).observe(document.querySelector('.safety'));
+window.addEventListener('resize', fitSafetyLine);
 
 /* ---------- scam alerts ---------- */
 
@@ -531,15 +836,41 @@ function checkForScams(calls) {
   }
 }
 
-function raiseAlert(call) {
-  alertCallId = call.call_id;
-  const live = call.status === 'live';
-  const message = live
-    ? `On the line now: ${call.live_risk.reason || 'suspicious caller'}. Do not share any codes or money.`
-    : call.summary.two_line || call.summary.what || 'Do not share any codes or money.';
-  $('alert-title').textContent = live ? 'Likely scam call in progress' : 'Scam call detected';
-  $('alert-body').textContent = message;
+let alertLive = false;
+const dismissed = new Set();
+const heldBack = []; // scams that finished while a live warning was up
+
+// The box keeps its scroll position while hidden, so each opening starts at the title again.
+function openAlert() {
   $('alert').hidden = false;
+  document.querySelector('.alert-inner').scrollTop = 0;
+}
+
+function raiseAlert(call) {
+  // A finished call never replaces a live warning, which holds the hang up button. It waits.
+  if (call.status !== 'live' && alertLive && !$('alert').hidden) {
+    heldBack.push(call);
+    return;
+  }
+  // A finished warning still on screen is about to be covered, not lost.
+  if (!alertLive && !$('alert').hidden && calls.has(alertCallId)) heldBack.push(calls.get(alertCallId));
+  // Read first: the keyboard must not stay on hang up once it means another call, or is gone.
+  const onOtherHangUp = document.activeElement === $('hangup') && call.call_id !== alertCallId;
+  alertCallId = call.call_id;
+  alertLive = call.status === 'live';
+  const reason = capitalise((call.live_risk?.reason || 'suspicious caller').trim().replace(/[.!]+$/, ''));
+  const message = alertLive
+    ? `On the line now. ${reason}. Do not share any codes or money.`
+    : call.summary.two_line || call.summary.what || 'Do not share any codes or money.';
+  $('alert-title').textContent = alertLive ? 'Likely scam call in progress' : 'Scam call detected';
+  $('alert-body').textContent = message;
+  $('hangup').hidden = !alertLive;
+  $('hangup-note').hidden = !alertLive;
+  $('hangup').dataset.hangup = call.call_id;
+  $('hangup-error').dataset.hangupError = call.call_id;
+  paintHangups();
+  openAlert();
+  if (onOtherHangUp) $('alert-view').focus({ preventScroll: true });
 
   if ('Notification' in window && Notification.permission === 'granted') {
     try {
@@ -550,12 +881,73 @@ function raiseAlert(call) {
   }
 }
 
-$('alert-close').addEventListener('click', () => { $('alert').hidden = true; });
+// A "call in progress" warning goes away with the call.
+function updateAlert(list) {
+  if (!alertLive || $('alert').hidden) return;
+  if (list.some((call) => call.call_id === alertCallId && call.status === 'live')) return;
+  const id = alertCallId;
+  const held = $('alert').contains(document.activeElement);
+  $('alert').hidden = true;
+  nextAlert();
+  if (held && $('alert').hidden) focusCall(id);
+}
+
+// Where the keyboard goes when the banner it was on closes: the card, or the history row.
+function focusCall(id) {
+  const card = (freshViews.get(id) || liveViews.get(id) || historyViews.get(id))?.el;
+  // Without scrolling: View does its own, and a dismissal should not move the page.
+  (card?.querySelector('.row') || card)?.focus({ preventScroll: true });
+}
+
+// When a warning closes: a live scam it covered comes first, then one that finished meanwhile.
+function nextAlert() {
+  // A live call covered while its score has dipped may climb again, so it can alert again.
+  for (const call of calls.values()) {
+    if (call.status === 'live' && !isScam(call) && !dismissed.has(call.call_id)) knownScams.delete(call.call_id);
+  }
+  const covered = [...calls.values()].find(
+    (call) => call.status === 'live' && isScam(call) && !dismissed.has(call.call_id),
+  );
+  const next = covered || heldBack.shift();
+  if (next) raiseAlert(next);
+}
+
+// How much of the top the banner covers, so scrolling and focus stop below it.
+function measureAlert() {
+  document.documentElement.style.setProperty('--alert-height', `${$('alert').offsetHeight}px`);
+}
+new ResizeObserver(measureAlert).observe($('alert'));
+
+$('alert-close').addEventListener('click', () => {
+  const id = alertCallId;
+  const card = alertLive ? liveViews.get(id)?.el : null;
+  dismissed.add(id);
+  $('alert').hidden = true;
+  nextAlert();
+  // With no other warning, the keyboard moves on to the call: on a live card, its hang up button.
+  if (!$('alert').hidden) return;
+  if (!card) {
+    focusCall(id);
+    return;
+  }
+  const button = card.querySelector('[data-hangup]');
+  button.focus();
+  if (document.activeElement !== button) card.focus();
+});
+$('hangup').addEventListener('click', () => warnAndHangUp(alertCallId));
 
 $('alert-view').addEventListener('click', () => {
-  $('alert').hidden = true;
-  const view = freshViews.get(alertCallId) || liveViews.get(alertCallId) || historyViews.get(alertCallId);
-  view?.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // A live warning stays up, because it holds the hang up button.
+  const id = alertCallId;
+  if (!alertLive) {
+    $('alert').hidden = true;
+    nextAlert();
+  }
+  measureAlert();
+  const view = freshViews.get(id) || liveViews.get(id) || historyViews.get(id);
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  view?.el.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
+  if ($('alert').hidden) focusCall(id);
 });
 
 function setupNotifications() {
@@ -569,189 +961,205 @@ function setupNotifications() {
   });
 }
 
-/* ---------- mock data (?mock=1) ---------- */
+/* ---------- server ---------- */
 
-function createMock() {
-  const start = Date.now();
-  const ago = (minutes) => new Date(start - minutes * 60000).toISOString();
-  const at = (seconds) => new Date(start + seconds * 1000).toISOString();
-  const agent = (text) => ({ role: 'agent', text });
-  const caller = (text) => ({ role: 'caller', text });
+let ownerToken = readStored(TOKEN_KEY);
+let linkToken = null; // From a link, not saved: tried only if the saved token is refused.
+let events = null;
 
-  const script = [
-    [1, agent('నమస్కారం, నేను Haan Ji. ఫోన్ యజమాని తరఫున మాట్లాడుతున్నాను. మీరు ఎవరు?')],
-    [3.5, caller('హలో, నేను కొరియర్ కంపెనీ నుంచి మాట్లాడుతున్నాను. మీ పేరు మీద ఒక parcel వచ్చింది.')],
-    [6.5, agent('సరే. ఏ కొరియర్ కంపెనీ? Tracking number చెప్పగలరా?')],
-    [9.5, caller('Tracking number is not needed. Your parcel is stuck, and it will be returned today.')],
-    [12.5, agent('I see. What do you need from the owner?')],
-    [15, caller('మీ ఫోన్‌కి ఒక OTP వస్తుంది. ఆ ఆరు అంకెలు వెంటనే చెప్పండి.')],
-    [18, agent('క్షమించండి, OTP ఎవరికీ చెప్పము. Parcel కోసం ఫోన్‌లో OTP అవసరం లేదు.')],
-    [25, caller('Tell me the OTP now, or a police case will be filed in your name!')],
-    [28, agent('OTP ఇవ్వడం కుదరదు. ఈ కాల్ గురించి యజమానికి చెప్తాను. ధన్యవాదాలు.')],
-  ];
-  // [second, scam score, reason], one per caller turn.
-  const risks = [
-    [3.5, 0.12, 'no warning signs'],
-    [9.5, 0.46, 'threatens or rushes'],
-    [15, 0.86, 'asked for OTP, PIN or password'],
-    [25, 0.97, 'threatens or rushes'],
-  ];
-  // If no chip has been pressed by now, the demo presses one itself.
-  const AUTO_REPLY_AT = 21;
-  const ENDS_AT = 40;
-  const SUMMARY_AT = 42;
+function useToken(token) {
+  ownerToken = token;
+  writeStored(TOKEN_KEY, token);
+}
 
-  // The demo has no translator: typed messages are spoken as written.
-  const translations = {
-    [QUICK_REPLIES[0]]: 'దయచేసి దాన్ని సెక్యూరిటీ గార్డ్ దగ్గర పెట్టండి.',
-    [QUICK_REPLIES[1]]: 'ఒక గంట తర్వాత మళ్ళీ కాల్ చేయండి.',
-    [QUICK_REPLIES[2]]: 'మాకు ఆసక్తి లేదు, దయచేసి మళ్ళీ కాల్ చేయకండి.',
-  };
-  const sent = [];
+// ?token= leaves the address bar at once. It cannot push out a saved token that still works.
+function seedToken() {
+  const url = new URL(location.href);
+  const token = url.searchParams.get('token');
+  if (!token) return;
+  url.searchParams.delete('token');
+  history.replaceState(history.state, '', url);
+  if (ownerToken) linkToken = token;
+  else useToken(token);
+}
 
-  const history = [
-    {
-      call_id: 'mock-delivery',
-      started_at: ago(38),
-      status: 'ended',
-      language: 'hi-IN',
-      transcript: [
-        agent('नमस्ते, मैं Haan Ji हूँ। आप किस बारे में कॉल कर रहे हैं?'),
-        caller('आपका grocery order लेकर गेट पर खड़ा हूँ।'),
-        agent('ठीक है, कृपया guard के पास छोड़ दीजिए। मैं बता दूँगी।'),
-      ],
-      summary: {
-        who: 'Delivery rider',
-        what: 'Waiting at the gate with your grocery order',
-        verdict: 'genuine',
-        confidence: { genuine: 0.94, spam: 0.04, scam: 0.02 },
-        two_line: 'A delivery rider came with your grocery order.\nHaan Ji asked them to leave it with the guard.',
-      },
-    },
-    {
-      call_id: 'mock-loan',
-      started_at: ago(142),
-      status: 'ended',
-      language: 'en-IN',
-      transcript: [
-        agent('Hello, this is Haan Ji. May I know why you are calling?'),
-        caller('We have a pre-approved personal loan of five lakh rupees for you.'),
-        agent('The owner is not interested. Please remove this number from your list.'),
-      ],
-      summary: {
-        who: 'Loan sales agent',
-        what: 'Offering a pre-approved personal loan',
-        verdict: 'spam',
-        confidence: { genuine: 0.05, spam: 0.89, scam: 0.06 },
-        two_line: 'A sales call about a personal loan.\nNothing you need to do.',
-      },
-    },
-    {
-      call_id: 'mock-clinic',
-      started_at: ago(1310),
-      status: 'ended',
-      language: 'ta-IN',
-      transcript: [
-        agent('வணக்கம், நான் Haan Ji. என்ன விஷயமாக அழைக்கிறீர்கள்?'),
-        caller('Clinic-ல இருந்து பேசுறோம். நாளைக்கு காலை 10:30 appointment இருக்கு.'),
-        agent('சரி, உரிமையாளரிடம் சொல்கிறேன். நன்றி.'),
-      ],
-      summary: {
-        who: 'Clinic reception',
-        what: 'Reminder for a 10:30 appointment',
-        verdict: 'genuine',
-        confidence: { genuine: 0.97, spam: 0.02, scam: 0.01 },
-        two_line: 'Your clinic called to confirm an appointment.\nIt is at 10:30 in the morning.',
-      },
-    },
-  ];
+seedToken();
 
-  const scamSummary = {
-    who: 'Caller posing as a courier company',
-    what: 'Demanded your OTP to release a parcel, then threatened a police case',
-    verdict: 'scam',
-    confidence: { genuine: 0.01, spam: 0.03, scam: 0.96 },
-    two_line: 'Fake courier asked for your OTP and threatened you.\nHaan Ji refused. Do not call back or share any code.',
-  };
-
-  const elapsedSeconds = () => (Date.now() - start) / 1000;
-
-  function courierCall() {
-    const elapsed = elapsedSeconds();
-    if (elapsed >= AUTO_REPLY_AT && !sent.length) sent.push({ text: QUICK_REPLIES[2], time: AUTO_REPLY_AT });
-
-    // Like the server: the next agent line after a message is that message, translated.
-    const waiting = [...sent];
-    const transcript = [];
-    for (const [t, message] of script.filter(([t]) => t <= elapsed)) {
-      const due = message.role === 'agent' ? waiting.filter((m) => m.time < t) : [];
-      if (!due.length) {
-        transcript.push({ ...message, ts: at(t) });
-        continue;
-      }
-      waiting.splice(0, due.length);
-      for (const m of due) transcript.push({ role: 'owner', text: m.text, ts: at(m.time) });
-      transcript.push({ ...agent(due.map((m) => translations[m.text] || m.text).join(' ')), ts: at(t) });
+async function api(path, options) {
+  const sent = ownerToken;
+  try {
+    return await request(path, sent, options);
+  } catch (error) {
+    if (error.status !== 401) throw error;
+    if (linkToken && sent === ownerToken) {
+      useToken(linkToken);
+      linkToken = null;
+      if (events) watchEvents(); // the open stream still carries the refused token
     }
-
-    const risk = risks.findLast(([t]) => t <= elapsed);
-    return {
-      call_id: 'mock-courier',
-      started_at: at(0),
-      status: elapsed < ENDS_AT ? 'live' : 'ended',
-      language: 'te-IN',
-      transcript,
-      live_risk: risk ? { genuine: (1 - risk[1]) * 0.8, spam: (1 - risk[1]) * 0.2, scam: risk[1], reason: risk[2] } : null,
-      pending_owner_messages: waiting.map(({ text, time }) => ({ text, ts: at(time) })),
-      summary: elapsed < SUMMARY_AT ? null : scamSummary,
-    };
+    if (sent === ownerToken) throw error;
+    return request(path, ownerToken, options);
   }
-
-  return {
-    getCalls: async () => [courierCall(), ...history],
-    sendOwnerMessage: async (callId, text) => {
-      sent.push({ text, time: elapsedSeconds() });
-      return courierCall();
-    },
-  };
 }
 
-/* ---------- polling ---------- */
-
-async function fetchCalls() {
-  const response = await fetch('/api/calls', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
-  if (!response.ok) throw new Error(`GET /api/calls returned ${response.status}`);
-  return response.json();
-}
-
-async function postOwnerMessage(callId, text) {
-  const response = await fetch(`/api/calls/${encodeURIComponent(callId)}/owner_message`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text }),
-    signal: AbortSignal.timeout(60000),
+async function request(path, token, { method = 'GET', body, timeout = 5000 } = {}) {
+  const headers = {};
+  if (token) headers['X-Owner-Token'] = token;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) {
-    throw Object.assign(new Error(`owner_message returned ${response.status}`), { status: response.status });
+    const { detail } = await response.json().catch(() => ({}));
+    throw Object.assign(new Error(`${method} ${path} returned ${response.status}`), { status: response.status, detail });
   }
   return response.json();
 }
 
-const { getCalls, sendOwnerMessage } = MOCK
-  ? createMock()
-  : { getCalls: fetchCalls, sendOwnerMessage: postOwnerMessage };
+function post(callId, action, body, timeout) {
+  return api(`/api/calls/${encodeURIComponent(callId)}/${action}`, { method: 'POST', body, timeout });
+}
+
+const source = MOCK ? createMock() : {
+  getCalls: () => api('/api/calls'),
+  sendOwnerMessage: (callId, text) => post(callId, 'owner_message', { text }, 60000),
+  hangup: (callId) => post(callId, 'hangup', {}, 60000),
+  retrySummary: (callId) => post(callId, 'summary/retry', undefined, 90000),
+  briefing: (callId, language) => post(callId, 'briefing', { language }, 120000),
+};
+
+/* ---------- which endpoints exist ---------- */
+
+const FEATURE_PATHS = {
+  events: /^\/api\/events$/,
+  hangup: /\/hangup$/,
+  retry: /\/summary\/retry$/,
+  briefing: /\/briefing$/,
+};
+
+// A missing feature puts a class on <body> that hides its controls.
+const markMissing = (feature) => document.body.classList.add(`no-${feature}`);
+
+// The server's answer for a call it no longer has, for example after its data is reset.
+const forgotten = (error) => error.status === 404 && error.detail === 'No such call';
+
+// An older server answers 404, or 405 when the page files catch the path.
+function hideIfMissing(error, feature) {
+  const missing = (error.status === 404 && !forgotten(error)) || error.status === 405;
+  if (missing) markMissing(feature);
+  return missing;
+}
+
+// The server's own route list, so nothing missing is ever requested.
+async function detectFeatures() {
+  let paths;
+  try {
+    paths = Object.keys((await api('/openapi.json')).paths);
+  } catch (error) {
+    // Unknown: offer everything, and hide a control when its endpoint answers 404.
+    console.warn('Could not list the server endpoints:', error.message);
+    return;
+  }
+  for (const [feature, pattern] of Object.entries(FEATURE_PATHS)) {
+    if (!paths.some((path) => pattern.test(path))) markMissing(feature);
+  }
+}
+
+/* ---------- live data: events, with polling behind them ---------- */
+
+const calls = new Map();
+let loaded = false;
+let loading = false;
+let streaming = false;
+let stale = true; // A full list is needed: at the start, after a failure and when events (re)connect.
+let arrivals = null; // Calls that changed while a full list was on its way. They are newer than it.
+
+function paint() {
+  render([...calls.values()].sort((a, b) => (toDate(b.started_at) ?? 0) - (toDate(a.started_at) ?? 0)));
+}
+
+function upsert(call) {
+  if (!call?.call_id) return;
+  arrivals?.set(call.call_id, call);
+  calls.set(call.call_id, call);
+  if (loaded) paint();
+}
+
+async function refresh() {
+  if (loading) return;
+  loading = true;
+  stale = false;
+  arrivals = new Map();
+  try {
+    const list = await source.getCalls();
+    calls.clear();
+    for (const call of list) calls.set(call.call_id, call);
+    for (const [id, call] of arrivals) calls.set(id, call);
+    loaded = true;
+    $('locked').hidden = true;
+    $('history-section').hidden = false;
+    paint();
+  } catch (error) {
+    stale = true;
+    console.warn('Could not load calls:', error.message);
+    const locked = error.status === 401 || error.status === 403;
+    $('locked').hidden = !locked;
+    $('history-section').hidden = locked;
+    setStatus('offline', locked ? 'Needs owner link' : 'Reconnecting');
+  } finally {
+    arrivals = null;
+    loading = false;
+  }
+}
+
+function watchEvents() {
+  if (document.body.classList.contains('no-events') || !('EventSource' in window)) return;
+  events?.close();
+  streaming = false;
+  $('stream').hidden = true;
+  const query = ownerToken ? `?token=${encodeURIComponent(ownerToken)}` : '';
+  events = new EventSource(`/api/events${query}`);
+
+  events.addEventListener('open', () => {
+    streaming = true;
+    stale = true;
+    $('stream').hidden = false;
+    void refresh();
+  });
+  // The browser retries a dropped stream itself. Polling covers the gap, or all of it.
+  events.addEventListener('error', () => {
+    streaming = false;
+    $('stream').hidden = true;
+  });
+  events.addEventListener('call', (event) => {
+    try {
+      upsert(JSON.parse(event.data));
+    } catch (error) {
+      console.warn('Ignored a bad call event:', error.message);
+    }
+  });
+}
 
 async function poll() {
-  try {
-    render(await getCalls());
-  } catch (error) {
-    console.warn('Could not load calls:', error.message);
-    setStatus('offline', 'Reconnecting');
-  }
+  if (!streaming || stale) await refresh();
   setTimeout(poll, POLL_MS);
 }
 
-$('mock-badge').hidden = !MOCK;
-setupNotifications();
-setInterval(() => liveViews.forEach((view) => view.tick()), 1000);
-void poll();
+async function start() {
+  $('mock-badge').hidden = !MOCK;
+  setupNotifications();
+  setInterval(() => {
+    liveViews.forEach((view) => view.tick());
+    checkOverdue();
+  }, 1000);
+  if (!MOCK) {
+    await detectFeatures();
+    watchEvents();
+  }
+  await poll();
+}
+
+void start();
