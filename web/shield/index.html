@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07151a">
+  <title>Kavalis · Check a voice note</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d9488'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-family='system-ui,sans-serif' font-size='30' font-weight='700' fill='%23fff'%3EK%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/demo/tokens.css">
+  <link rel="stylesheet" href="/shield/shield.css">
+  <script src="/shield/shield.js" defer></script>
+</head>
+<body>
+  <header class="wrap">
+    <a class="home" href="/"><span class="logo" aria-hidden="true">K</span> Kavalis</a>
+  </header>
+
+  <main class="wrap">
+    <h1>Check a voice note</h1>
+    <p class="lead">Did a forwarded voice note ask for money or a code? Check it here before you do anything.</p>
+
+    <noscript><p class="error">This page needs JavaScript. Call the sender on a number you already know.</p></noscript>
+
+    <label class="field" for="language">Advice in</label>
+    <select id="language">
+      <option value="">The note's language</option>
+      <option value="hi-IN" lang="hi">हिंदी</option>
+      <option value="te-IN" lang="te">తెలుగు</option>
+      <option value="en-IN">English</option>
+    </select>
+
+    <input class="file" type="file" id="note" accept="audio/*,.opus,.ogg,.m4a,.mp3,.wav,.webm" aria-describedby="hint">
+    <label class="upload" for="note"><span aria-hidden="true">⬆</span> Upload voice note</label>
+    <p class="hint" id="hint">Up to 30 seconds. Save the note from WhatsApp, then choose it here.</p>
+
+    <p class="status" id="status" role="status"></p>
+    <p class="error" id="error" role="alert" hidden></p>
+
+    <section class="result" id="result" aria-labelledby="verdictTitle" hidden>
+      <div class="banner">
+        <span class="icon" id="verdictIcon" aria-hidden="true"></span>
+        <h2 id="verdictTitle" tabindex="-1"></h2>
+      </div>
+      <div class="detail">
+        <p class="advice" id="advice"></p>
+        <button class="play" type="button" id="play">
+          <span aria-hidden="true" id="playIcon">▶</span> <span id="playLabel">Play the advice</span>
+        </button>
+        <audio id="audio" preload="auto"></audio>
+        <p class="reason" id="reason"></p>
+        <h3>What the note says</h3>
+        <p id="transcript"></p>
+      </div>
+    </section>
+
+    <p class="hint">Kavalis does not keep your voice note. It is sent to Sarvam only to be checked, and the check can be wrong.</p>
+  </main>
+</body>
+</html>

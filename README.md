@@ -14,7 +14,7 @@ Sarvam Year-End Hackathon, track 05.
 
 ## Setup
 
-Needs Python 3.10+ and a [Sarvam API key](https://docs.sarvam.ai/api/getting-started/welcome). ffmpeg on `PATH` is optional; it is used only if Saaras rejects an upload.
+Needs Python 3.10+ and a [Sarvam API key](https://docs.sarvam.ai/api/getting-started/welcome). ffmpeg on `PATH` is needed for the voice-note shield to read anything but wav; calls use it only if Saaras rejects an upload.
 
 ```bash
 python -m venv .venv
@@ -96,6 +96,26 @@ The tone is not yet applied to live call turns.
 The model is chosen by `SARVAM_EXPRESSIVE_TTS_MODEL` (environment or `.env`). Without it, the briefing is spoken by Bulbul v4 Flash with expression tags stripped, the comparison answers `503`, and the bench times Flash only. `script/test_fast` runs `script/leak_guard.py`, which fails if a private value from `.env` is tracked or staged.
 
 `python scripts/bench_tts.py` times both voices on 12 hard telephony lines and writes `BETA_FEEDBACK.md` (gitignored). It spends credits, so it only runs by hand. Request IDs and API warnings are logged to `data/tts_beta_log.jsonl`.
+
+## Voice-note scam shield
+
+Scams also arrive as forwarded WhatsApp voice notes. At <http://127.0.0.1:8000/shield/> a parent, or their child, uploads one, and Kavalis says whether it looks like a scam and what to do, in writing and aloud.
+
+`POST /api/shield/voice-note` takes multipart `audio` (ogg/opus, m4a, mp3, wav or webm) and an optional `language`, the language of the advice (default: the note's own). It answers `{transcript, language, verdict, risk: {genuine, spam, scam, reason}, reason, advice, audio_b64, mime}`.
+
+| `verdict` | Prism scam score | Advice |
+|---|---|---|
+| `scam` | 0.7 or more | Don't send money or codes; call the family member on their usual number |
+| `suspicious` | 0.35 to 0.7 | Don't send anything yet; call back on a number you already know |
+| `no_signals` | under 0.35 | No scam signals found. If money is involved, still check by calling them back |
+
+- Saaras v4 transcribes the note, then Sarvam Prism answers the same risk questions as for a live call. The advice is a fixed line (English, Hindi or Telugu; other languages through Sarvam Translate), never text written from the note.
+- A note over 30 seconds is refused (`413`), never cut. ffmpeg on `PATH` measures and converts it: without ffmpeg only wav is accepted and other formats get `503`.
+- Errors: `400` empty or unreadable file or unknown language, `413` too long or over 10 MB, `422` no words heard, `429` too many checks, `502` Sarvam failed.
+- The note and its transcript are not stored or logged by Kavalis. The audio goes to Sarvam for transcription.
+- Checks are capped by `HAANJI_MAX_CALLS_PER_IP_HOUR` and `HAANJI_MAX_CALLS_PER_DAY`, counted apart from calls and reset by a restart. A refused note does not count.
+- With `HAANJI_OWNER_TOKEN` set, the endpoint needs the token like other `/api/*` routes, and the page does not send it yet.
+- A verdict is a warning sign check, not proof: a calm, well-made scam can score low, and it cannot tell a cloned voice from a real one.
 
 ## API contract
 
