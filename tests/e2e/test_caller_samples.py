@@ -128,3 +128,63 @@ def test_the_call_buttons_stay_on_screen_on_a_very_small_phone(page, base_url, w
     expect(page.locator("#transcript .line-caller")).to_have_count(1, timeout=30_000)
     for selector in ("#micButton", "#hangupButton", "#transcript .line >> nth=-1"):
         expect(page.locator(selector)).to_be_in_viewport(ratio=0.99)
+
+
+def failing_turns(page, fails):
+    """Answers 500 to the turn requests numbered in fails (from 1) and passes the rest to the app."""
+    sent = []
+
+    def handle(route):
+        sent.append(route.request.url)
+        if len(sent) in fails:
+            route.fulfill(status=500, body="broken")
+        else:
+            route.continue_()
+
+    page.route("**/turn", handle)
+    return sent
+
+
+def test_a_failed_turn_sends_the_same_line_once_more(page, base_url, spy):
+    sent = failing_turns(page, fails={1})
+    page.goto(f"{base_url}/caller/")
+
+    page.click("[data-scenario='kyc']")
+
+    expect(page.locator("#transcript .line-caller")).to_have_count(3, timeout=90_000)
+    assert spy.heard == [clip(f"kyc-{n}") for n in (1, 2, 3)]  # nothing was skipped
+    assert len(sent) == 4
+
+
+def test_a_line_that_fails_twice_stops_the_sample(page, base_url, spy):
+    sent = failing_turns(page, fails={1, 2, 3, 4})
+    page.goto(f"{base_url}/caller/")
+
+    page.click("[data-scenario='kyc']")
+
+    expect(page.locator("#hint")).to_have_text("Hang up and try the sample again", timeout=30_000)
+    page.wait_for_timeout(8_000)  # Longer than the gap before another attempt.
+    assert len(sent) == 2
+    assert spy.heard == []
+
+
+def test_each_line_gets_its_own_retry(page, base_url, spy):
+    sent = failing_turns(page, fails={1, 3})  # the first try of the first line and of the second
+    page.goto(f"{base_url}/caller/")
+
+    page.click("[data-scenario='kyc']")
+
+    expect(page.locator("#hint")).to_contain_text("Sample finished", timeout=90_000)
+    assert spy.heard == [clip(f"kyc-{n}") for n in (1, 2, 3)]
+    assert len(sent) == 5
+
+
+def test_a_clip_that_cannot_be_loaded_says_so_and_sends_nothing(page, base_url):
+    sent = failing_turns(page, fails=set())
+    page.route("**/caller/clips/*", lambda route: route.fulfill(status=404, body="missing"))
+    page.goto(f"{base_url}/caller/")
+
+    page.click("[data-scenario='kyc']")
+
+    expect(page.locator("#hint")).to_have_text("Hang up and try the sample again", timeout=30_000)
+    assert sent == []
