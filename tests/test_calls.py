@@ -170,11 +170,20 @@ def test_hang_up_translates_the_warning_for_other_languages(client, fake):
 
 
 def test_hang_up_still_warns_if_translate_is_down(client, fake):
-    fake.language, fake.translate_status = "kn-IN", 500
+    fake.language, fake.translate_status = "kn-IN", 500  # sarvam.translate raises SarvamError
     call_id = start(client)["call_id"]
     hang_up(client, call_id)
-    body = say(client, call_id).json()
+
+    r = say(client, call_id)
+
+    assert r.status_code == 200
+    body = r.json()
     assert (body["reply_text"], body["done"]) == (agent.HANGUP_WARNING["en-IN"], True)
+    assert spoken(body) == f"kn-IN:{agent.HANGUP_WARNING['en-IN']}"
+    assert fake.count("/translate") == 1
+    call = get_call(client, call_id)
+    assert (call["status"], call["ended_by"]) == ("ended", "owner")
+    assert call["transcript"][-1]["text"] == agent.HANGUP_WARNING["en-IN"]
 
 
 def test_hang_up_beats_a_waiting_owner_message_and_a_silent_turn(client, fake):

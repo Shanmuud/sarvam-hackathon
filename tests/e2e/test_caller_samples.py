@@ -10,7 +10,7 @@ if os.environ.get("E2E") != "1":
 
 playwright_api = pytest.importorskip("playwright.sync_api", reason="Playwright is not installed")
 
-from server import sarvam, voice  # noqa: E402
+from server import sarvam  # noqa: E402
 from tests.e2e.test_demo_fakes import REPLY, base_url, browser, page, spy  # noqa: E402,F401
 
 expect = playwright_api.expect
@@ -105,9 +105,6 @@ LONG_REPLY = "సరే అండి, మీ మెసేజ్ ఓనర్‌�
 @pytest.mark.parametrize("width, height", [(900, 620), (1280, 620)])
 def test_the_newest_subtitle_is_whole_in_a_small_demo_window(page, base_url, monkeypatch, width, height):
     monkeypatch.setattr(sarvam, "chat", lambda messages, model=None: json.dumps({"reply": LONG_REPLY, "done": False}))
-    # Without this, a developer's .env shows the demo's Compare voices panel, which shrinks the caller
-    # frame below this subtitle's height (a known gap at 900x620).
-    monkeypatch.setenv(voice.MODEL_KEY, voice.FLASH_MODEL)
     page.set_viewport_size({"width": width, "height": height})
     page.goto(f"{base_url}/demo/")
     caller = page.frame_locator("#callerFrame")
