@@ -15,10 +15,10 @@ services:
       - key: KAVALIS_TRUST_PROXY
         value: "1"
       # Caps on new calls. Leave empty for the defaults (see README, "Security settings").
-      # The network cap is off by default.
+      # The network cap is off by default in the app; the public deploy holds one address to 40 an hour.
       - key: HAANJI_MAX_CALLS_PER_IP_HOUR
         sync: false
       - key: KAVALIS_MAX_CALLS_PER_NETWORK_HOUR
-        sync: false
+        value: "40"
       - key: HAANJI_MAX_CALLS_PER_DAY
         sync: false

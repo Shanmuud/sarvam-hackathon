@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server.app import create_app
+from tests.test_app import fake, start  # noqa: F401  (fake is a fixture)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TAGLINE = "Kavalis — AI call shield for Indian families, powered by Sarvam AI."
@@ -55,14 +56,16 @@ def test_a_haanji_setting_still_works(tmp_path, monkeypatch):
     assert client.get("/api/calls").status_code == 401
 
 
-def test_the_data_directory_can_be_set_by_the_new_name(tmp_path, monkeypatch):
+def test_the_data_directory_can_be_set_by_the_new_name(fake, tmp_path, monkeypatch):
     monkeypatch.setenv("KAVALIS_DATA_DIR", str(tmp_path / "kept"))
-    (tmp_path / "kept").mkdir()
-    (tmp_path / "kept" / "calls.json").write_text('[{"call_id": "a"}]', encoding="utf-8")
+    before = TestClient(create_app(web_dir=tmp_path / "web"))
+    call_id = start(before)["call_id"]
 
-    client = TestClient(create_app(web_dir=tmp_path / "web"))
+    after = TestClient(create_app(web_dir=tmp_path / "web"))
+    after.cookies = before.cookies
 
-    assert client.get("/api/calls/a").status_code == 200
+    assert list((tmp_path / "kept" / "sessions").glob("*.json"))
+    assert after.get(f"/api/calls/{call_id}").status_code == 200
 
 
 def test_the_mock_hang_up_line_does_not_claim_a_report():
