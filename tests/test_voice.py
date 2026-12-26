@@ -2,14 +2,16 @@
 import base64
 import importlib.util
 import json
+from datetime import datetime, timezone
 
 import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from server import sarvam, voice
+from server import sarvam, sessions, voice
 from server.app import create_app
 from server.store import Store
+from tests.test_app import COOKIE_TOKEN
 
 # Never the real model ID: a failing assertion would print it.
 FAKE_MODEL = "fake-expressive-model"
@@ -235,15 +237,17 @@ def test_network_errors_become_sarvam_errors(monkeypatch):
 def seeded(tmp_path, verdict="genuine", summary=True):
     """A client whose store already holds one ended call."""
     call = {
-        "call_id": "abc123", "started_at": "2026-12-26T00:00:00Z", "status": "ended", "language": "hi-IN",
+        "call_id": "abc123", "started_at": datetime.now(timezone.utc).isoformat(), "status": "ended", "language": "hi-IN",
         "transcript": [], "live_risk": None, "pending_owner_messages": [],
         "summary": {
             "who": "Ramesh, the courier. <shout>", "what": "Delivering a parcel.", "verdict": verdict,
             "confidence": {}, "two_line": "Ramesh called.\nParcel.",
         } if summary else None,
     }
-    Store(tmp_path / "data").save(call)
-    return make_client(tmp_path), call["call_id"]
+    Store(tmp_path / "data").save(call, sessions.session_id(COOKIE_TOKEN))
+    client = make_client(tmp_path)
+    client.cookies.set(sessions.COOKIE, COOKIE_TOKEN)
+    return client, call["call_id"]
 
 
 def brief(client, call_id, language="te-IN"):

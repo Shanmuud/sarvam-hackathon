@@ -1,5 +1,6 @@
 """Who may use the API, and how often a new call may be started."""
 import hmac
+import ipaddress
 import re
 import threading
 import time
@@ -12,19 +13,53 @@ now = time.time  # replaced in tests
 
 HOUR = 3600
 DAY = 24 * HOUR
+# Hops that are never the visitor, besides private addresses: Cloudflare (https://www.cloudflare.com/ips/),
+# which fronts hosts such as Render.
+PROXY_NETWORKS = [ipaddress.ip_network(cidr) for cidr in """
+    173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18
+    190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13
+    104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32
+    2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+""".split()]
+SCRIPTED_DEMO = "add ?mock=1 to the page address to watch the scripted demo, which needs no call."
 # What a caller needs: everything else under /api/ belongs to the owner.
 CALLER_POSTS = re.compile(r"/api/calls(/[^/]+/(turn|end))?")
+VOICE_NOTE_PATH = "/api/shield/voice-note"  # the shield anyone may try
 EVENTS_PATH = "/api/events"  # EventSource cannot send headers, so this one takes ?token=
 
 
 def _is_public(method: str, path: str) -> bool:
-    return path.startswith("/api/demo/") or (method == "POST" and bool(CALLER_POSTS.fullmatch(path)))
+    if method == "POST" and (path == VOICE_NOTE_PATH or CALLER_POSTS.fullmatch(path)):
+        return True
+    return path.startswith("/api/demo/")
 
 
 def _route_path(scope) -> str:
     """The path the router will match, without the prefix the app is served under."""
     root = scope.get("root_path", "")
     return re.sub(r"^" + re.escape(root) + r"(?=/|$)", "", scope["path"])
+
+
+def client_ip(scope, trust_proxy: bool) -> str:
+    """The visitor's address. X-Forwarded-For counts only behind a proxy we were told to trust.
+
+    Proxies add to the right of it, and a visitor can type anything on the left, so it is the
+    right-most address that is not itself a proxy.
+    """
+    peer = scope["client"][0] if scope.get("client") else "unknown"
+    if not trust_proxy:
+        return peer
+    chain = ",".join(v.decode("latin-1") for name, v in scope["headers"] if name == b"x-forwarded-for")
+    added = None  # the right-most entry, the one our own proxy wrote
+    for entry in reversed(chain.split(",")):
+        try:
+            address = ipaddress.ip_address(entry.strip())
+        except ValueError:
+            break
+        added = added or str(address)
+        if address.is_global and not any(address in network for network in PROXY_NETWORKS):
+            return str(address)
+    return added or peer
 
 
 def from_owner(headers: list[tuple[bytes, bytes]], token: str) -> bool:
@@ -91,31 +126,40 @@ class NoStore:
 
 
 class CallLimiter:
-    """New calls spend credits: so many per address per hour, so many in all per day.
+    """New calls spend credits: so many an hour per visitor and per address, so many in all per day.
 
-    Kept in memory. The day's count is restored from the stored calls after a restart.
+    A visitor is a session at an address. A cap on an address alone, when set, also holds whoever
+    throws the cookie away to start afresh. Kept in memory: the day's count is restored from the
+    stored calls after a restart.
     """
 
-    def __init__(self, per_ip_hour: int, per_day: int, started: list[float]):
-        self.per_ip_hour = per_ip_hour
+    def __init__(self, per_visitor_hour: int, per_address_hour: int, per_day: int, started: list[float]):
+        self.per_visitor_hour = per_visitor_hour
+        self.per_address_hour = per_address_hour
         self.per_day = per_day
         self._lock = threading.Lock()
         self._day: deque[float] = deque(sorted(started))
-        self._by_ip: dict[str, deque[float]] = {}
+        self._recent: dict[tuple[str, ...], deque[float]] = {}  # by (address,) and (address, session)
 
-    def refusal(self, ip: str) -> str | None:
+    def refusal(self, session: str, ip: str) -> str | None:
         """Count one new call, or say why it cannot be made."""
         with self._lock:
             moment = now()
             while self._day and self._day[0] <= moment - DAY:
                 self._day.popleft()
-            recent = self._by_ip.setdefault(ip, deque())
-            while recent and recent[0] <= moment - HOUR:
-                recent.popleft()
-            if len(recent) >= self.per_ip_hour:
-                return "Too many calls from here. Please try again in an hour."
+            for key, times in list(self._recent.items()):
+                while times and times[0] <= moment - HOUR:
+                    times.popleft()
+                if not times:
+                    del self._recent[key]
+            caps = {(ip, session): self.per_visitor_hour, (ip,): self.per_address_hour}
+            if len(self._recent.get((ip, session), ())) >= self.per_visitor_hour:
+                return f"You have made all the calls allowed in an hour. Please try again later, or {SCRIPTED_DEMO}"
             if len(self._day) >= self.per_day:
-                return "Haan Ji has taken all the calls it can today. Please try again tomorrow."
-            recent.append(moment)
+                return f"All of today's calls are used up. Please try again tomorrow, or {SCRIPTED_DEMO}"
+            if len(self._recent.get((ip,), ())) >= self.per_address_hour:
+                return f"Too many calls from your network. Please try again in an hour, or {SCRIPTED_DEMO}"
+            for key in caps:
+                self._recent.setdefault(key, deque()).append(moment)
             self._day.append(moment)
             return None

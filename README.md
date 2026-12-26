@@ -27,22 +27,41 @@ uvicorn server.app:app --timeout-graceful-shutdown 2
 - Caller page: <http://127.0.0.1:8000/caller>
 - Owner dashboard: <http://127.0.0.1:8000/dashboard> (add `?mock=1` for a scripted demo that needs no key)
 
-`--timeout-graceful-shutdown` lets the server stop while a dashboard is still listening to `/api/events`. Run one server process (no `--workers`): call state lives in memory, mirrored to `server/data/calls.json`. Set `HAANJI_DATA_DIR` to move it.
+`--timeout-graceful-shutdown` lets the server stop while a dashboard is still listening to `/api/events`. Run one server process (no `--workers`): call state lives in memory, mirrored to one JSON file per visitor in `server/data/sessions/`. Set `HAANJI_DATA_DIR` to move it.
+
+### Who sees which calls
+
+The server gives each browser an opaque `kavalis_session` cookie (random, `HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS). A call belongs to the session that started it: listing, events, owner actions and voice routes show that session's calls only, and any other call id answers `404`. The caller and dashboard pages in one browser share the cookie. A second device is a different visitor, so it does not see the first one's calls. Sessions with no call newer than 24 hours are pruned at startup, and again on saving once more than 500 calls are stored.
 
 ### Security settings
 
-Set these as environment variables. With none set the app is in demo mode: anyone who can reach it can read transcripts, so keep it on localhost or set an owner token.
+Set these as environment variables. With none set the app is in demo mode: anyone who can reach it can make calls on your Sarvam key, up to the caps below, and see their own.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `HAANJI_OWNER_TOKEN` | unset (open) | Every `/api/*` route needs the header `X-Owner-Token`, except the ones a caller uses: `POST /api/calls`, `POST /api/calls/{id}/turn`, `POST /api/calls/{id}/end` and `/api/demo/*`. `/api/events` also accepts `?token=`. |
-| `HAANJI_ALLOWED_ORIGINS` | unset (same origin only) | Comma-separated origins allowed to call the API from a browser (CORS). |
-| `HAANJI_MAX_CALLS_PER_IP_HOUR` | `10` | New calls one address may start per hour, then `429`. |
+| `HAANJI_OWNER_TOKEN` | unset (open) | Every `/api/*` route needs the header `X-Owner-Token`, except the ones a caller uses: `POST /api/calls`, `POST /api/calls/{id}/turn`, `POST /api/calls/{id}/end`, `POST /api/shield/voice-note` and `/api/demo/*`. `/api/events` also accepts `?token=`. |
+| `HAANJI_ALLOWED_ORIGINS` | unset (same origin only) | Comma-separated origins allowed to call the API from a browser (CORS). Their requests carry no session cookie, so they cannot continue a call they start. |
+| `HAANJI_MAX_CALLS_PER_IP_HOUR` | `10` | New calls one visitor (session and address) may start per hour, then `429`. |
+| `KAVALIS_MAX_CALLS_PER_NETWORK_HOUR` | the daily cap (off) | New calls per hour from one address, whatever the cookie, then `429`. Without it, a client that throws its cookie away is held only by the daily cap. |
 | `HAANJI_MAX_CALLS_PER_DAY` | `150` | New calls in any 24 hours, from everyone, then `429`. |
+| `KAVALIS_TRUST_PROXY` | unset | `1` takes the visitor's address from `X-Forwarded-For` (the right-most entry that is not a private or Cloudflare address) and believes `X-Forwarded-Proto`. Set it only behind a proxy. |
 
 The dashboard in `web/` does not send the token yet (nor show `summary_status` or `failed` lines): until it does, setting a token leaves `/dashboard` unable to load calls.
 
-Behind a reverse proxy, run uvicorn with `--proxy-headers --forwarded-allow-ips=<proxy address>` so the per-address cap sees the real caller.
+Behind a reverse proxy, set `KAVALIS_TRUST_PROXY=1` and run uvicorn with `--no-proxy-headers`, so the caps see the real caller.
+
+## Deploy
+
+The `Dockerfile` (Python 3.12 with ffmpeg, non-root, one uvicorn process on `$PORT`) runs on any host that terminates HTTPS. Browsers need HTTPS for the microphone.
+
+```bash
+docker build -t kavalis .
+docker run --rm -p 8000:8000 -e SARVAM_API_KEY kavalis   # passes the key on from your shell
+```
+
+On [Render](https://render.com): New, Blueprint, pick this repository. `render.yaml` describes a Docker web service and asks for `SARVAM_API_KEY` and `SARVAM_EXPRESSIVE_TTS_MODEL` (and, optionally, the caps) in the dashboard. It sets `KAVALIS_TRUST_PROXY=1`, and `GET /healthz` is its health check. After the first deploy, check from two different networks that each gets its own hourly cap.
+
+Calls and cached audio live on the container's disk. On a plan without a persistent disk, a restart or redeploy forgets them, and the daily count starts again.
 
 Tests (Sarvam calls are mocked, no key needed):
 
@@ -138,5 +157,6 @@ call = {
 - `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then waits until the summary is ready.
 - `summary` is `null` unless `summary_status` is `ready`. `pending`: the call is live or the summary is being written. `empty`: the caller never said anything. `failed`: writing it went wrong or was interrupted by a restart; use `/summary/retry` (or `/end` again).
 - `GET` responses under `/api/calls` carry `Cache-Control: no-store`.
-- Errors: `404` unknown call, `409` turn, owner message or hang-up on an ended call (and summary retry on a live one), `409` a briefing before there is a summary, `400` unknown comparison sample, `503` comparison without the latest model configured, `400`/`413` empty or oversized audio, `400`/`422` empty or too long owner message, `429` three owner messages already waiting, `502` `Sarvam request failed (HTTP n)`: the turn was not saved, so it can be retried, and what Sarvam answered is only in the server log.
+- Call routes answer only the session that started the call (see "Who sees which calls"). `GET /healthz` returns `{"status": "ok"}`.
+- Errors: `404` unknown call or another session's, `409` turn, owner message or hang-up on an ended call (and summary retry on a live one), `409` a briefing before there is a summary, `400` unknown comparison sample, `503` comparison without the latest model configured, `400`/`413` empty or oversized audio, `400`/`422` empty or too long owner message, `429` three owner messages already waiting, `502` `Sarvam request failed (HTTP n)`: the turn was not saved, so it can be retried, and what Sarvam answered is only in the server log.
 - The caller's words reach the models inside `<caller_utterance>` tags, marked as untrusted data. A model reply that is not the JSON asked for is never spoken: a set line is used instead.
