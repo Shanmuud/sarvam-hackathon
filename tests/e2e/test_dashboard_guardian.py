@@ -1501,6 +1501,19 @@ def test_summary_progress_is_announced_from_a_region_that_stays(page, serve):
     expect(region).to_contain_text("writing the summary")
     backend.push(make_call(verdict=None, summary_status="failed"))
     expect(region).to_contain_text("could not be written")
+    backend.push(make_call())
+    expect(region).to_have_text("The summary is ready.")
+
+
+def test_a_summary_that_was_never_waited_for_is_not_announced(page, serve):
+    backend, base_url = serve()
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+
+    backend.push(make_call())
+
+    expect(page.locator("#fresh .summary-card")).to_be_visible()
+    expect(page.locator("#announce")).to_have_text("")
 
 
 def test_the_listen_button_says_which_language_each_word_is(page, serve):

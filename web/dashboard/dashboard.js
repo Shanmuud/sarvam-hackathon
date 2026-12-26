@@ -335,9 +335,14 @@ function announceSummaries(ended) {
   summaryStates ??= new Map();
   for (const call of ended) {
     const state = summaryState(call);
-    if (summaryStates.get(call.call_id) === state) continue;
+    const before = summaryStates.get(call.call_id);
+    if (before === state) continue;
     summaryStates.set(call.call_id, state);
-    if (!first && SUMMARY_NOTES[state]) $('announce').textContent = SUMMARY_NOTES[state];
+    if (first) continue;
+    // Whoever heard that it was being written, or was not, also hears that it arrived.
+    const arrived = state === 'ready' && ['pending', 'late', 'failed'].includes(before);
+    const note = arrived ? 'The summary is ready.' : SUMMARY_NOTES[state];
+    if (note) $('announce').textContent = note;
   }
 }
 
