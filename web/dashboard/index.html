@@ -46,7 +46,7 @@
 
   <main class="layout">
     <div class="column">
-      <section id="locked" class="idle" role="status" hidden>
+      <section id="locked" class="idle" hidden>
         <h2>Open your owner link</h2>
         <p>These calls are private. Open the link that ends in ?token= and your owner token, once on this device.</p>
       </section>
@@ -78,6 +78,9 @@
     <span aria-hidden="true">🔒</span>
     Never share a bank or UPI OTP or PIN on a call, whatever the score says.
   </footer>
+
+  <!-- Always here, so a screen reader hears what is written into it. -->
+  <p id="announce" class="visually-hidden" role="status"></p>
 
   <div id="toast" class="toast" role="status" hidden></div>
 </body>

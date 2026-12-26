@@ -1472,3 +1472,57 @@ def test_the_keyboard_follows_a_live_card_to_its_finished_card(page, serve, on):
     backend.push(make_call(scam=0.1, verdict="genuine"))
 
     expect(page.locator("#fresh .summary-card")).to_be_focused()
+
+
+def test_the_call_ending_note_is_announced_from_a_region_already_on_screen(page, serve):
+    """Screen readers often miss a status region that appears together with its words."""
+    backend, base_url = serve()
+    backend.put(make_call(status="live", verdict=None))
+    open_dashboard(page, base_url)
+    note = page.locator("#live .closing")
+    expect(note).to_have_attribute("role", "status")
+    assert note.evaluate("node => [getComputedStyle(node).display, node.textContent]") == ["block", ""]
+
+    page.locator("#hangup").click()
+
+    expect(note).to_have_text("Ending the call, so nothing more can be said.")
+
+
+def test_summary_progress_is_announced_from_a_region_that_stays(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call("old", verdict=None, summary_status="failed"))
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+    region = page.locator("#announce")
+    expect(region).to_have_attribute("role", "status")
+    expect(region).to_have_text("")  # past calls are not read out on load
+
+    backend.push(make_call(verdict=None, summary_status="pending"))
+    expect(region).to_contain_text("writing the summary")
+    backend.push(make_call(verdict=None, summary_status="failed"))
+    expect(region).to_contain_text("could not be written")
+
+
+def test_the_listen_button_says_which_language_each_word_is(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call())
+    open_dashboard(page, base_url)
+
+    listen = open_history(page).locator(".listen")
+
+    expect(listen.locator('[lang="hi-Latn"]')).to_have_text("Suniye")
+    expect(listen.locator('[lang="te"]')).to_have_text("వినండి")
+
+
+def test_a_finished_card_keeps_its_verdict_and_time_whole_at_double_text_size(page, serve):
+    backend, base_url = serve()
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+    backend.push(make_call())
+    page.locator("#alert-close").click()
+    page.add_style_tag(content="html { font-size: 200% }")
+
+    lines = """node => { const s = getComputedStyle(node);
+        return (node.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)) / parseFloat(s.lineHeight); }"""
+    for selector in ("#fresh .card-top .verdict", "#fresh .card-top .meta"):
+        assert page.locator(selector).evaluate(lines) < 1.5, f"{selector} is broken over two lines"

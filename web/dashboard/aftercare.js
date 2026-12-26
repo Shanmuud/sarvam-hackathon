@@ -34,7 +34,13 @@ function createBriefing(callId) {
   const icon = el('span', 'listen-icon', '▶');
   icon.setAttribute('aria-hidden', 'true');
   const words = el('span', 'listen-words');
-  words.append(el('strong', '', 'Suniye / వినండి'), el('span', '', 'Listen for Amma / Papa'));
+  const hindi = el('span', '', 'Suniye');
+  hindi.lang = 'hi-Latn';
+  const telugu = el('span', '', 'వినండి');
+  telugu.lang = 'te';
+  const both = el('strong');
+  both.append(hindi, ' / ', telugu);
+  words.append(both, el('span', '', 'Listen for Amma / Papa'));
   listen.append(icon, words);
 
   const status = el('p', 'briefing-status');

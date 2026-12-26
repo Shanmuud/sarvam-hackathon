@@ -263,8 +263,7 @@ function summaryBody(call) {
     const bar = confidenceBar(call.summary, verdictOf(call));
     if (bar) body.append(bar);
   } else {
-    const note = el('p', 'pending', SUMMARY_NOTES[state]);
-    note.setAttribute('role', 'status');
+    const note = el('p', 'pending', SUMMARY_NOTES[state]); // announceSummaries() reads it out
     if (state === 'pending') note.append(el('span', 'dots'));
     body.append(note);
   }
@@ -326,6 +325,20 @@ function createTranscript() {
   }
 
   return { el: box, update };
+}
+
+// The state of each finished call's summary, to read out what changes. Null until the first list.
+let summaryStates = null;
+
+function announceSummaries(ended) {
+  const first = summaryStates === null;
+  summaryStates ??= new Map();
+  for (const call of ended) {
+    const state = summaryState(call);
+    if (summaryStates.get(call.call_id) === state) continue;
+    summaryStates.set(call.call_id, state);
+    if (!first && SUMMARY_NOTES[state]) $('announce').textContent = SUMMARY_NOTES[state];
+  }
 }
 
 const signature = (call) => JSON.stringify(
@@ -402,7 +415,7 @@ function createTakeover(callId, onSent) {
   const failure = el('p', 'send-error');
   failure.setAttribute('role', 'alert');
   failure.hidden = true;
-  const closing = el('p', 'closing', 'Ending the call, so nothing more can be said.');
+  const closing = el('p', 'closing'); // rendered while empty, so its words are announced
   closing.setAttribute('role', 'status');
 
   const buttons = [submit];
@@ -414,7 +427,8 @@ function createTakeover(callId, onSent) {
   // aria-disabled and readOnly rather than disabled, so keyboard focus stays where it was.
   function paint() {
     const ending = hangupRequested.has(callId);
-    closing.hidden = !ending;
+    const note = ending ? 'Ending the call, so nothing more can be said.' : '';
+    if (closing.textContent !== note) closing.textContent = note;
     box.classList.toggle('ending', ending);
     input.readOnly = ending;
     buttons.forEach((button) => button.setAttribute('aria-disabled', String(sending || ending)));
@@ -738,6 +752,7 @@ function render(calls) {
   syncList($('fresh'), freshViews, fresh, freshCard);
   syncList($('history'), historyViews, past, historyItem);
 
+  announceSummaries(ended);
   $('idle').hidden = live.length > 0 || fresh.length > 0;
   $('fresh-section').hidden = fresh.length === 0;
   $('history-empty').hidden = past.length > 0;
