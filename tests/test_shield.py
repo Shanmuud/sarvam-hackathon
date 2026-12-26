@@ -307,10 +307,13 @@ def test_checks_are_rate_limited_per_day(fake, monkeypatch, tmp_path):
     assert [send(client).status_code for _ in range(2)] == [200, 429]
 
 
-def test_nothing_from_the_note_is_stored(client, fake, tmp_path):
-    send(client)
+def test_nothing_from_the_note_is_stored_or_logged(client, fake, tmp_path, caplog):
+    caplog.set_level("DEBUG")
 
-    assert not [p for p in (tmp_path / "data").rglob("*") if p.is_file() and b"OTP" in p.read_bytes()]
+    assert send(client).status_code == 200
+
+    assert [p for p in (tmp_path / "data").rglob("*") if p.is_file()] == []
+    assert fake.transcript not in caplog.text
     assert client.get("/api/calls").json() == []
 
 
