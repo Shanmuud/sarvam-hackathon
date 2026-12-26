@@ -682,7 +682,9 @@ function freshCard(call) {
   function update(next) {
     card.dataset.verdict = verdictOf(next) || 'pending';
     tag.textContent = verdictLabel(next);
-    meta.textContent = [languageName(next.language), formatWhen(next.started_at)].filter(Boolean).join(' · ');
+    // Each part stays whole; on a narrow screen the line breaks between them.
+    const parts = [languageName(next.language), formatWhen(next.started_at)].filter(Boolean);
+    meta.replaceChildren(...parts.flatMap((part, i) => [...(i ? [' · '] : []), el('span', 'meta-part', part)]));
     if (seen !== signature(next)) {
       seen = signature(next);
       slot.replaceChildren(summaryBody(next));

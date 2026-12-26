@@ -1582,14 +1582,22 @@ def test_a_finished_card_keeps_its_verdict_and_time_whole_at_double_text_size(pa
     backend, base_url = serve()
     open_dashboard(page, base_url)
     expect(page.locator("#stream")).to_be_visible()
-    backend.push(make_call())
+    # An older call shows its date as well as its time, the longest the line gets.
+    backend.push(make_call(started_at="2026-12-20T09:30:00.000Z"))
     page.locator("#alert-close").click()
     page.add_style_tag(content="html { font-size: 200% }")
 
     lines = """node => { const s = getComputedStyle(node);
         return (node.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)) / parseFloat(s.lineHeight); }"""
-    for selector in ("#fresh .card-top .verdict", "#fresh .card-top .meta"):
-        assert page.locator(selector).evaluate(lines) < 1.5, f"{selector} is broken over two lines"
+    parts = page.locator("#fresh .card-top .meta-part")
+    expect(parts).to_have_text(["Hindi", re.compile(r"20 Dec|Dec 20")])
+    for width in (1280, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        assert page.locator("#fresh .card-top .verdict").evaluate(lines) < 1.5, f"the verdict is split at {width}px"
+        for part in parts.all():
+            assert part.evaluate(lines) < 1.5, f"{part.text_content()!r} is split at {width}px"
+        inside = """node => node.getBoundingClientRect().right <= node.closest('.card-top').getBoundingClientRect().right + 0.5"""
+        assert page.locator("#fresh .card-top .meta").evaluate(inside), f"the time runs off the card at {width}px"
 
 
 # ---------- the last UI review pass ----------
