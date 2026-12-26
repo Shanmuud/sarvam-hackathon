@@ -29,7 +29,7 @@ def test_demo_frames_the_caller_and_the_dashboard_with_labels(client):
     frames = re.findall(r"<iframe[^>]*>", html)
     assert [re.search(r'data-src="([^"]+)"', f).group(1) for f in frames] == ["/caller/", "/dashboard/"]
     assert all('title="' in f for f in frames)
-    assert "Caller (scammer)" in html and "Your phone" in html
+    assert "Caller</h2>" in html and "Your phone" in html
 
 
 def test_demo_has_a_labelled_mock_switch(client):

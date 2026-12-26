@@ -109,6 +109,41 @@ h1, h2, p { margin: 0; }
 
 .call-label { color: var(--muted); font-size: 14px; }
 
+/* ---------- sample callers ---------- */
+
+.samples {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  max-width: 420px;
+  margin: 16px 0;
+}
+
+.samples-title { grid-column: 1 / -1; color: var(--muted); font-size: 14px; }
+
+.sample {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 64px;
+  padding: 8px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 16px;
+  background: var(--glass);
+  color: var(--ink);
+  font: 13px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  cursor: pointer;
+}
+
+.sample span { color: var(--muted); font-size: 12px; }
+
+.sample:hover { background: rgba(255, 255, 255, 0.14); }
+
+.sample:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+
 /* ---------- avatar ---------- */
 
 .avatar {
@@ -125,7 +160,7 @@ h1, h2, p { margin: 0; }
   line-height: 1;
 }
 
-.avatar-lg { width: 148px; height: 148px; font-size: 58px; }
+.avatar-lg { width: 120px; height: 120px; font-size: 48px; }
 
 /* ---------- buttons ---------- */
 
@@ -331,6 +366,24 @@ h1, h2, p { margin: 0; }
   .round-hangup { width: 54px; height: 54px; }
   .avatar-lg { width: 104px; height: 104px; font-size: 40px; }
   .contact h1 { font-size: 30px; }
+  .contact .languages, .contact .subtitle { display: none; }
+  .samples { margin: 8px 0; }
+}
+
+/* A short frame, as in a small demo window: the subtitles and the call buttons come first. */
+@media (max-height: 600px) {
+  .screen-call { gap: 6px; }
+  .screen-call .avatar, .screen-call .pulse, .screen-call .hd { display: none; }
+  .screen-call .caller-face { min-height: 0; margin-top: 0; gap: 0; } /* Only the language chip is left. */
+  .call-header h2 { margin-top: 0; font-size: 17px; }
+  .screen-call .transcript { min-height: 80px; }
+  .screen-call .controls { flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; column-gap: 24px; }
+  .screen-call .hint { width: 100%; }
+}
+
+/* A very short frame: keep the samples and the Call button on screen. */
+@media (max-height: 520px) {
+  .screen-start .avatar-lg, .screen-start .eyebrow { display: none; }
 }
 
 /* ---------- motion ---------- */

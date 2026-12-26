@@ -27,7 +27,7 @@
 
   <main class="stage">
     <section class="side side-caller" aria-labelledby="callerLabel">
-      <h2 id="callerLabel"><span aria-hidden="true">📞</span> Caller (scammer)</h2>
+      <h2 id="callerLabel"><span aria-hidden="true">📞</span> Caller</h2>
       <div class="slot">
         <div class="device">
           <iframe id="callerFrame" data-src="/caller/" allow="autoplay; microphone" title="Caller's phone: the call with Haan Ji"></iframe>
@@ -36,17 +36,34 @@
     </section>
 
     <aside class="rail" aria-label="What is happening">
-      <ol class="pipeline">
-        <li><strong>Saaras</strong> hears the caller</li>
-        <li><strong>sarvam-105b</strong> decides what to say</li>
-        <li><strong>Bulbul</strong> speaks the reply</li>
-        <li><strong>Prism</strong> judges: Genuine, Spam or Scam</li>
-      </ol>
+      <ul class="products" aria-label="Sarvam products used in this call">
+        <li data-product="saaras" data-lit="false"><strong>Saaras</strong> <span>hears the caller</span><span class="used"></span></li>
+        <li data-product="llm" data-lit="false"><strong>Sarvam-105B</strong> <span>writes the reply</span><span class="used"></span></li>
+        <li data-product="bulbul" data-lit="false"><strong>Bulbul v3</strong> <span>speaks the replies</span><span class="used"></span></li>
+        <li data-product="tts" data-lit="false"><strong>Sarvam's latest TTS model</strong> <span>briefing, comparison</span><span class="used"></span></li>
+        <li data-product="prism" data-lit="false"><strong>Prism</strong> <span>scores the risk</span><span class="used"></span></li>
+        <li data-product="translate" data-lit="false"><strong>Translate</strong> <span>passes your message on</span><span class="used"></span></li>
+      </ul>
+      <p id="latency" class="latency">Last turn: –</p>
+      <details id="compare" class="compare" hidden>
+        <summary>Compare voices</summary>
+        <div class="compare-body">
+          <div class="chips" role="group" aria-label="Sample line">
+            <button type="button" data-sample="hinglish" aria-pressed="true">Hinglish</button>
+            <button type="button" data-sample="telugu" aria-pressed="false">Telugu</button>
+            <button type="button" data-sample="hindi" aria-pressed="false">Hindi</button>
+          </div>
+          <p id="sampleText" class="sample-text" dir="auto"></p>
+          <button type="button" id="playA" class="voice" disabled></button>
+          <button type="button" id="playB" class="voice" disabled></button>
+          <p id="compareStatus" class="compare-status" role="status"></p>
+        </div>
+      </details>
       <p id="note" class="note" role="status"></p>
     </aside>
 
     <section class="side side-owner" aria-labelledby="ownerLabel">
-      <h2 id="ownerLabel"><span aria-hidden="true">📱</span> Your phone <span id="sampleTag" class="sample" hidden>Separate sample call</span></h2>
+      <h2 id="ownerLabel"><span aria-hidden="true">📱</span> Your phone</h2>
       <div class="slot">
         <div class="device">
           <iframe id="ownerFrame" data-src="/dashboard/" title="Your phone: the Haan Ji dashboard"></iframe>
@@ -54,5 +71,7 @@
       </div>
     </section>
   </main>
+
+  <p id="announce" class="sr-only" role="status"></p>
 </body>
 </html>

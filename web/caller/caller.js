@@ -6,6 +6,15 @@
   const MIN_HOLD_MS = 300;
   const MAX_HOLD_MS = 29000; // Saaras real-time STT accepts up to 30 s of audio.
   const MIN_RING_MS = 1600;
+  const LINE_GAP_MS = 2500;
+
+  // One-click sample callers: bundled recordings sent through the real /turn endpoint.
+  const SCENARIOS = {
+    kyc: { clips: 3, gap: LINE_GAP_MS, hint: 'Next sample line in a moment · hold the mic to take over' },
+    // The longer gap leaves time to answer from the dashboard before the next line.
+    delivery: { clips: 3, gap: 8000, hint: 'Reply from your dashboard now · the next line follows' },
+    arrest: { clips: 3, gap: LINE_GAP_MS, hint: 'Next sample line in a moment · hold the mic to take over' },
+  };
 
   const LANGUAGES = {
     as: 'অসমীয়া', bn: 'বাংলা', en: 'English', gu: 'ગુજરાતી', hi: 'हिंदी', kn: 'ಕನ್ನಡ',
@@ -21,6 +30,7 @@
     callScreen: $('callScreen'), timer: $('timer'), status: $('status'),
     chip: $('languageChip'), transcript: $('transcript'),
     hint: $('hint'), mic: $('micButton'), hangup: $('hangupButton'),
+    samples: $('samples'),
   };
 
   const player = new Audio();
@@ -45,11 +55,47 @@
       .catch((error) => console.warn('Could not end the call on the server:', error.message));
   }
 
+  /* ---------- the demo page around us ---------- */
+
+  // /demo/ frames this page and lights a product when the call uses it.
+  const embedded = window.parent !== window;
+
+  function tellDemo(event, detail = {}) {
+    if (embedded) window.parent.postMessage({ source: 'haanji-caller', event, ...detail }, location.origin);
+  }
+
+  // /turn says nothing about Prism or a relayed owner message, so the call itself is read.
+  async function reportProducts(current, data) {
+    if (!embedded) return;
+    let info = null;
+    try {
+      const token = localStorage.getItem('haanjiOwnerToken');
+      const response = await request(`/api/calls/${encodeURIComponent(current.id)}`, {
+        method: 'GET',
+        headers: token ? { 'X-Owner-Token': token } : {},
+      });
+      if (response.ok) info = await response.json();
+    } catch (error) {
+      console.warn('Could not read the call:', error.message);
+    }
+    if (call !== current) return;
+
+    const relayed = info?.transcript?.filter((line) => line.role === 'owner').length ?? 0;
+    if (relayed > current.relayed) {
+      current.relayed = relayed;
+      tellDemo('owner_relayed'); // The owner's words were the reply, so the chat model was not used.
+    } else if (data.caller_text) {
+      tellDemo('reply');
+    }
+    if (data.caller_text && info?.live_risk) tellDemo('live_risk');
+  }
+
   /* ---------- screen ---------- */
 
   const STATE_TEXT = {
     connecting: ['Ringing…', ''],
     speaking: ['Haan Ji is speaking…', 'Hold the mic to reply'],
+    clip: ['Sample caller is speaking…', 'Hold the mic to take over'],
     ready: ['Your turn', 'Hold to talk'],
     recording: ['Listening…', 'Release to send'],
     thinking: ['Haan Ji is thinking…', 'One moment'],
@@ -62,7 +108,7 @@
     const [defaultStatus = '', defaultHint = ''] = STATE_TEXT[state] || [];
     ui.status.textContent = status ?? defaultStatus;
     ui.hint.textContent = hint ?? defaultHint;
-    ui.mic.disabled = !['speaking', 'ready', 'recording'].includes(state);
+    ui.mic.disabled = !['speaking', 'clip', 'ready', 'recording'].includes(state);
   }
 
   function setLanguage(code) {
@@ -86,6 +132,9 @@
     ui.transcript.scrollTop = ui.transcript.scrollHeight;
     return line;
   }
+
+  // The subtitles shrink when the status or the hint wraps. Keep the newest line in view.
+  new ResizeObserver(() => { ui.transcript.scrollTop = ui.transcript.scrollHeight; }).observe(ui.transcript);
 
   function addThinkingLine() {
     const line = addLine('agent', '');
@@ -150,10 +199,24 @@
     player.play().catch(() => {});
   }
 
-  /** Plays a base64 wav. Resolves when it ends, fails, or is stopped. */
-  function playReply(current, base64) {
+  // The server's word for it, else what the first bytes say. Voices differ in what they return.
+  function audioType(base64, declared) {
+    if (declared) return declared;
+    const head = atob(base64.slice(0, 8));
+    const mp3Frame = head.charCodeAt(0) === 0xff && (head.charCodeAt(1) & 0xe0) === 0xe0;
+    if (head.startsWith('ID3') || mp3Frame) return 'audio/mpeg';
+    return head.startsWith('OggS') ? 'audio/ogg' : 'audio/wav';
+  }
+
+  /** Plays base64 audio. Resolves when it ends, fails, or is stopped. */
+  function playReply(current, base64, mime) {
+    if (base64) return playSource(current, `data:${audioType(base64, mime)};base64,${base64}`);
     stopPlayback(current);
-    if (!base64) return wait(1500);
+    return wait(1500);
+  }
+
+  function playSource(current, source) {
+    stopPlayback(current);
 
     return new Promise((resolve) => {
       let fallback = setTimeout(finish, 60000);
@@ -171,9 +234,9 @@
         clearTimeout(fallback);
         fallback = setTimeout(finish, player.duration * 1000 + 2000);
       };
-      player.src = `data:audio/wav;base64,${base64}`;
+      player.src = source;
       player.play().catch((error) => {
-        console.warn('Could not play the reply:', error.message);
+        console.warn('Could not play the audio:', error.message);
         clearTimeout(fallback);
         fallback = setTimeout(finish, 3000); // Leave time to read the subtitle.
       });
@@ -187,10 +250,13 @@
 
   /* ---------- call flow ---------- */
 
-  async function startCall() {
+  async function startCall(scenarioId) {
     if (call) return;
-    const current = { startedAt: Date.now(), state: 'connecting' };
+    const current = { startedAt: Date.now(), state: 'connecting', relayed: 0 };
+    if (scenarioId) current.sample = { id: scenarioId, next: 1, failures: 0, ...SCENARIOS[scenarioId] };
     call = current;
+    delete ui.mic.dataset.pressAt;
+    tellDemo('call-start');
 
     ui.transcript.replaceChildren();
     ui.chip.hidden = true;
@@ -203,7 +269,8 @@
 
     unlockPlayer();
     current.stopRingback = startRingback();
-    openMic(current); // Ask now, so that no permission prompt interrupts the first hold.
+    // Ask now, so that no permission prompt interrupts the first hold. A sample needs no mic.
+    if (!current.sample) openMic(current);
 
     try {
       const [data] = await Promise.all([api('/api/calls'), wait(MIN_RING_MS)]);
@@ -232,7 +299,12 @@
     if (reply.done) setState('closing', 'Haan Ji is speaking…');
     else setState('speaking');
 
-    await playReply(current, reply.reply_audio_b64);
+    // In mock mode the demo presses the mic at this time, to keep both phones in step.
+    if (reply.pressAt) ui.mic.dataset.pressAt = reply.pressAt;
+    else delete ui.mic.dataset.pressAt;
+
+    if (reply.reply_audio_b64) tellDemo('playback');
+    await playReply(current, reply.reply_audio_b64, reply.reply_audio_mime);
     if (call !== current) return;
 
     if (reply.done) {
@@ -242,7 +314,57 @@
     } else if (current.state === 'speaking') {
       // A caller who started talking over the reply keeps their recording state.
       setState('ready');
+      if (reply.ownerLine) await speakOwnerLine(current, reply.ownerLine);
+      else await playSample(current);
     }
+  }
+
+  /** Mock mode only: the real server sends an owner message as the reply to the next turn. */
+  async function speakOwnerLine(current, line) {
+    await mockUntil(line.at);
+    if (call !== current || current.state !== 'ready') return;
+    tellDemo('owner_relayed');
+    await speak(current, line);
+  }
+
+  /* ---------- sample callers ---------- */
+
+  /** Plays the sample's next line aloud, then sends the same recording as the caller's turn. */
+  async function playSample(current) {
+    const sample = current.sample;
+    if (!sample) return;
+    // False once the call ends, the person takes over, or a newer turn has moved on.
+    const stillOn = (state) => call === current && current.sample === sample && current.state === state;
+
+    if (sample.next > sample.clips) {
+      current.sample = null;
+      setState('ready', 'Your turn', 'Sample finished · hang up to get the verdict');
+      return;
+    }
+    setState('ready', 'Your turn', sample.hint);
+    await wait(sample.next === 1 ? 600 : sample.gap);
+    if (!stillOn('ready')) return;
+
+    let clip;
+    try {
+      const response = await fetch(`/caller/clips/${sample.id}-${sample.next}.wav`);
+      if (!response.ok) throw new Error(`clip returned ${response.status}`);
+      clip = await response.blob();
+    } catch (error) {
+      console.warn('Could not load the sample:', error.message);
+      if (stillOn('ready')) setState('ready', 'Connection problem', 'Hang up and try the sample again');
+      return;
+    }
+    if (!stillOn('ready')) return;
+
+    setState('clip');
+    const url = URL.createObjectURL(clip);
+    await playSource(current, url);
+    URL.revokeObjectURL(url);
+    if (!stillOn('clip')) return;
+
+    setState('thinking');
+    await sendTurn(current, clip);
   }
 
   function endCall(notice = '') {
@@ -257,6 +379,7 @@
     stopRecording(current, { send: false });
     current.stream?.getTracks().forEach((track) => track.stop());
     if (current.id) endOnServer(current.id);
+    tellDemo('call-end');
 
     phone.dataset.state = 'idle';
     ui.callScreen.hidden = true;
@@ -294,9 +417,12 @@
 
   function startHold() {
     const current = call;
-    if (!current || !['speaking', 'ready'].includes(current.state)) return;
+    if (!current || !['speaking', 'clip', 'ready'].includes(current.state)) return;
+    current.sample = null; // Pressing the mic takes over from a sample caller.
 
     if (!current.stream && !MOCK) {
+      stopPlayback(current);
+      if (current.state !== 'ready') setState('ready');
       openMic(current);
       ui.hint.textContent = current.micError || 'Allow the mic, then hold again';
       return;
@@ -364,30 +490,58 @@
 
   async function sendTurn(current, blob) {
     const form = new FormData();
-    form.append('audio', blob, blob.type.includes('mp4') ? 'turn.mp4' : 'turn.webm');
+    const extension = ['mp4', 'wav'].find((type) => blob.type.includes(type)) || 'webm';
+    form.append('audio', blob, `turn.${extension}`);
 
     const thinking = addThinkingLine();
     current.abort = new AbortController();
+    tellDemo('upload');
+    const sentAt = performance.now();
     try {
       const data = await api(`/api/calls/${encodeURIComponent(current.id)}/turn`, {
         body: form,
         signal: current.abort.signal,
       });
       if (call !== current) return;
+      tellDemo('turn', { ms: Math.round(performance.now() - sentAt), simulated: MOCK });
       thinking.remove();
       if (data.caller_text) addLine('caller', data.caller_text);
+      if (data.replyAt) { // Mock mode: the reply follows the caller's words, as on the dashboard.
+        const pause = addThinkingLine();
+        await mockUntil(data.replyAt);
+        pause.remove();
+        if (call !== current) return;
+      }
+      // Not awaited: the reply must not wait for the product rail.
+      reportProducts(current, data).catch((error) => console.warn('Could not update the product rail:', error.message));
+      if (current.sample) {
+        current.sample.next += 1;
+        current.sample.failures = 0;
+      }
       await speak(current, data);
     } catch (error) {
       if (call !== current) return;
       thinking.remove();
       console.warn('Turn failed:', error.message);
       setState('ready', 'Connection problem', 'Hold to say that again');
+      if (!current.sample) return;
+      // A failed turn is not saved, so the same line is safe to send once more.
+      current.sample.failures += 1;
+      if (current.sample.failures < 2) await playSample(current);
+      else setState('ready', 'Connection problem', 'Hang up and try the sample again');
     }
   }
 
   /* ---------- input ---------- */
 
-  ui.callButton.addEventListener('click', startCall);
+  ui.callButton.addEventListener('click', () => startCall());
+  ui.samples.hidden = MOCK; // The mock story ignores the audio it is sent.
+  for (const button of ui.samples.querySelectorAll('[data-scenario]')) {
+    button.addEventListener('click', () => {
+      unlockPlayer();
+      startCall(button.dataset.scenario).catch((error) => console.warn('Could not start the sample:', error.message));
+    });
+  }
   ui.hangup.addEventListener('click', () => endCall());
 
   const release = (send) => () => {
@@ -423,45 +577,68 @@
 
   /* ---------- mock mode (?mock=1) ---------- */
 
-  const MOCK_GREETING = {
-    reply_text: 'नमस्ते! मैं हाँ जी, AI असिस्टेंट। अभी फ़ोन नहीं उठ पाया। बताइए, क्या काम था?',
-    language: 'hi-IN',
-  };
-
+  // One story, shared with the dashboard's mock so /demo/?mock=1 plays in step.
+  // Every time is in ms after the page loaded (after the call was placed, when calling again).
+  const MOCK_GREETING = { at: 2500, pressAt: 6000, reply_text: 'Haan ji, kaun bol raha hai?' };
   const MOCK_TURNS = [
     {
-      caller_text: 'హలో, నేను బ్యాంక్ నుంచి మాట్లాడుతున్నాను. మీ KYC ఈరోజే ఆగిపోతుంది.',
-      reply_text: 'సరే అండి. మీరు ఏ బ్యాంక్, ఏ బ్రాంచ్ నుంచి మాట్లాడుతున్నారో చెప్పగలరా?',
-      language: 'te-IN',
-      done: false,
+      at: 8000, replyAt: 9500, pressAt: 16000, scam: 0.35, reason: 'unverified courier claim',
+      caller_text: 'Hello andi, nenu BlueDart courier nunchi Ramesh. Mee parcel customs lo aagipoyindi.',
+      reply_text: 'Namaskaram andi. Parcel evari peru meeda undi? Tracking number cheppandi.',
     },
     {
-      caller_text: 'टाइम नहीं है। अभी फ़ोन पर जो OTP आया है, वो जल्दी बताइए।',
-      reply_text: 'OTP नहीं बताया जाएगा। बैंक फ़ोन पर कभी OTP नहीं माँगता। यह कॉल संदिग्ध दर्ज कर ली गई है। नमस्ते।',
-      language: 'hi-IN',
-      done: true,
+      at: 18000, replyAt: 20000, scam: 0.92, reason: 'asked for OTP',
+      caller_text: 'Release cheyyadaniki mee phone ki OTP vachindi, adi cheppandi sir.',
+      reply_text: 'Kshaminchandi, OTP evariki cheppamu. Mee office landline number ivvandi.',
+      // The owner's message is spoken without waiting for the caller.
+      ownerLine: { at: 27000, pressAt: 33000, reply_text: 'Maaku aasakti ledu, dayachesi malli call cheyakandi.' },
+    },
+    {
+      at: 35000, replyAt: 37000, scam: 0.97, reason: 'threatens or rushes', done: true,
+      caller_text: 'Sir, lekapothe parcel police ki velthundi!',
+      reply_text: 'Sare andi, mee message owner ki cheptanu. Namaskaram.',
     },
   ];
 
+  let mockCalls = 0;
+  let mockZero = 0;
   let mockTurn = 0;
 
-  async function mockFetch(path, { body, signal } = {}) {
-    await wait(path.endsWith('/end') ? 100 : 1100);
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  const mockUntil = (at) => wait(Math.max(300, mockZero + at - performance.now()));
 
+  function mockReply(step) {
+    return {
+      ...step,
+      language: 'te-IN',
+      done: Boolean(step.done),
+      reply_audio_b64: mockVoice(step.reply_text),
+      pressAt: step.pressAt && mockZero + step.pressAt,
+      ownerLine: step.ownerLine && mockReply(step.ownerLine),
+    };
+  }
+
+  async function mockFetch(path, { method, body, signal } = {}) {
     let data;
     if (path === '/api/calls') {
+      mockZero = mockCalls ? performance.now() : 0;
+      mockCalls += 1;
       mockTurn = 0;
-      data = { call_id: `mock-${Date.now()}`, ...MOCK_GREETING };
+      await mockUntil(MOCK_GREETING.at);
+      data = { call_id: `mock-${mockCalls}`, ...mockReply(MOCK_GREETING) };
     } else if (path.endsWith('/turn')) {
       const audio = body.get('audio');
       console.info(`[mock] received audio: ${audio.type || 'unknown type'}, ${audio.size} bytes`);
-      data = { ...MOCK_TURNS[Math.min(mockTurn, MOCK_TURNS.length - 1)] };
+      const step = MOCK_TURNS[Math.min(mockTurn, MOCK_TURNS.length - 1)];
       mockTurn += 1;
+      await mockUntil(step.at);
+      data = mockReply(step);
+    } else if (method === 'GET') {
+      const step = MOCK_TURNS[Math.min(mockTurn, MOCK_TURNS.length) - 1];
+      data = { transcript: [], live_risk: step ? { scam: step.scam, reason: step.reason } : null };
     } else {
       data = { ended: true };
     }
-    if (data.reply_text) data.reply_audio_b64 = mockVoice(data.reply_text);
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
     return new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
   }
