@@ -1,4 +1,4 @@
-/* Haan Ji side-by-side demo. Stacked on phones; a 16:9 stage that fills the window on wide screens. Tokens: tokens.css. */
+/* Kavalis side-by-side demo. Stacked on phones; a 16:9 stage that fills the window on wide screens. Tokens: tokens.css. */
 :root {
   --bezel: 4px; /* Thin while stacked, to give the framed page a real phone's width. */
 }

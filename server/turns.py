@@ -12,10 +12,10 @@ from typing import NamedTuple
 
 from fastapi import HTTPException
 
-from server import agent, keywords, sarvam
+from server import agent, keywords, sarvam, voice
 from server.store import Store
 
-log = logging.getLogger("haanji")
+log = logging.getLogger("kavalis")
 
 MAX_OWNER_RETRIES = 2  # then the message is marked failed and dropped from the queue
 # Each turn can spend credits, so heard or not, failed or not, they all count.
@@ -46,7 +46,7 @@ def _usable(risk: dict | None) -> dict | None:
 
 class Reply(NamedTuple):
     text: str
-    audio: str
+    speech: tuple[str, str]  # (base64 audio, mime type), from voice.say
     done: bool
     sent: range | list = []  # positions in the owner's queue that were spoken
     unsent: range | list = []  # and those that could not be
@@ -56,6 +56,7 @@ class Reply(NamedTuple):
 class Calls:
     def __init__(self, store: Store):
         self.store = store
+        voice.use_cache(store.tts_dir)
         self._cautions: dict[str, str] = {}  # why each live call looked risky at its last score
         self._turns: dict[str, int] = {}
         self._summaries: dict[str, int] = {}
@@ -113,7 +114,8 @@ class Calls:
             "caller_text": caller_text,
             "language": language,
             "reply_text": reply.text,
-            "reply_audio_b64": reply.audio,
+            "reply_audio_b64": reply.speech[0],
+            "reply_audio_mime": reply.speech[1],
             "done": reply.done,
         }
 
@@ -136,14 +138,14 @@ class Calls:
 
     def _hang_up(self, language: str) -> Reply:
         text = agent.hangup_warning(language)
-        return Reply(text, sarvam.tts(text, language, self.store.tts_dir), True, hung_up=True)
+        return Reply(text, voice.say(text, language, fixed=True), True, hung_up=True)
 
     def _reply(self, call: dict, language: str, heard: dict | None, earlier: str, last: bool) -> Reply:
         if call["hangup_requested"]:
             return self._hang_up(language)  # queued messages stay undelivered
         if last:  # nothing more may be spent on this call
             text = agent.GOODBYE.get(language, agent.GOODBYE["en-IN"])
-            return Reply(text, sarvam.tts(text, language, self.store.tts_dir), True)
+            return Reply(text, voice.say(text, language, fixed=True), True)
         transcript, queue = call["transcript"], call["pending_owner_messages"]
 
         # After a failure the oldest goes alone, so one bad message cannot sink the others.
@@ -158,7 +160,7 @@ class Calls:
             if done:
                 text = f"{text} {agent.GOODBYE.get(language, agent.GOODBYE['en-IN'])}"
             try:
-                return Reply(text, sarvam.tts(text, language, self.store.tts_dir), done, sent, unsent)
+                return Reply(text, voice.say(text, language), done, sent, unsent)
             except sarvam.SarvamError as e:
                 # A message Bulbul will not speak must not fail every later turn.
                 log.warning("Owner message not spoken: %s", e)
@@ -170,7 +172,9 @@ class Calls:
             text, done = agent.respond(transcript, language, warning)
         else:
             text, done = agent.REPEAT.get(language, agent.REPEAT["en-IN"]), False
-        return Reply(text, sarvam.tts(text, language, self.store.tts_dir), done, unsent=unsent)
+        # respond() may also hand back a set line, when the model's answer could not be used.
+        fixed = text in {*agent.REPEAT.values(), *agent.GOODBYE.values()}
+        return Reply(text, voice.say(text, language, fixed=fixed), done, unsent=unsent)
 
     def _commit(self, call_id: str, language: str, reply: Reply) -> None:
         with self.editing(call_id) as call:

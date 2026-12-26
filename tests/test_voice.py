@@ -388,7 +388,8 @@ def test_bench_reports_both_voices_without_the_model_id(fake, tmp_path):
     assert "Sarvam's latest TTS model" in report and "Bulbul v4 Flash" in report
     assert "HTTP 500" in report
     assert FAKE_MODEL not in report
-    assert len(list((tmp_path / "audio").glob("*.wav"))) == len(bench.LINES)
+    assert len(list((tmp_path / "audio").glob("*-latest.wav"))) == len(bench.LINES)
+    assert not list((tmp_path / "audio").glob("*-flash.*"))  # every Flash request failed
 
 
 # No latest model configured
@@ -414,7 +415,8 @@ def test_bench_skips_the_latest_model_when_not_configured(fake, tmp_path, monkey
     assert len(fake.bodies()) == len(bench.LINES)
     assert "not configured" in report
     assert "Sarvam's latest TTS model: median" not in report
-    assert not list((tmp_path / "audio").glob("*"))
+    assert len(list((tmp_path / "audio").glob("*-flash.wav"))) == len(bench.LINES)
+    assert not list((tmp_path / "audio").glob("*-latest.*"))
 
 
 @pytest.mark.parametrize("line", [

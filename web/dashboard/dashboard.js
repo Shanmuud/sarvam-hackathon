@@ -17,17 +17,17 @@ const VERDICTS = { genuine: 'No scam signals detected', spam: 'Spam', scam: 'Sca
 const SHORT_VERDICTS = { ...VERDICTS, genuine: 'No scam signals' };
 
 const SUMMARY_NOTES = {
-  pending: 'Haan Ji is writing the summary',
+  pending: 'Kavalis is writing the summary',
   late: 'The summary is taking longer than usual.',
   failed: 'The summary could not be written.',
   empty: 'The caller did not say anything, so there is nothing to summarise.',
 };
 const ENDED_BY = {
-  owner: 'You ended this call. Haan Ji warned the caller first.',
+  owner: 'You ended this call. Kavalis warned the caller first.',
   caller: 'The caller hung up.',
 };
 
-const SPEAKERS = { agent: 'Haan Ji', caller: 'Caller', owner: 'You' };
+const SPEAKERS = { agent: 'Kavalis', caller: 'Caller', owner: 'You' };
 
 const QUICK_REPLIES = [
   'Leave it with the security guard',
@@ -169,7 +169,8 @@ function actionRow(call) {
     if (blocked.has(id)) blocked.delete(id); else blocked.add(id);
     writeStored(BLOCKED_KEY, JSON.stringify([...blocked]));
     document.querySelectorAll('[data-block]').forEach(paintBlock);
-    toast(blocked.has(id) ? 'Caller blocked' : 'Caller unblocked');
+    // The mark is all Block does: there is no number to refuse, and nothing to mute.
+    toast(blocked.has(id) ? 'Marked as blocked on this device only. It does not stop their calls.' : 'Block mark removed');
   });
 
   row.append(block);
@@ -490,7 +491,7 @@ function createTakeover(callId, onSent) {
       // The server answers after any turn in progress, so this can take a few seconds.
       const call = await source.sendOwnerMessage(callId, text);
       toast(hangupRequested.has(callId)
-        ? 'The call is ending, so Haan Ji may not say it' : 'Haan Ji will say it in the caller’s language');
+        ? 'The call is ending, so Kavalis may not say it' : 'Kavalis will say it in the caller’s language');
       onSent(call);
       return true;
     } catch (error) {
@@ -584,7 +585,7 @@ function createHangup(callId) {
   const button = el('button', 'btn btn-hangup');
   button.type = 'button';
   button.dataset.hangup = callId;
-  const note = el('p', 'hangup-note', 'Haan Ji will warn the caller and end the call');
+  const note = el('p', 'hangup-note', 'Kavalis will warn the caller and end the call');
   note.id = `hangup-note-${callId}`;
   button.setAttribute('aria-describedby', note.id);
   const failure = el('p', 'hangup-failure');
@@ -641,9 +642,9 @@ function liveCard(call) {
   function update(next) {
     call = next;
     const language = languageName(call.language);
-    title.textContent = `Haan Ji is talking to a caller${language ? ` · ${language}` : ''}`;
+    title.textContent = `Kavalis is talking to a caller${language ? ` · ${language}` : ''}`;
     const last = call.transcript?.at(-1);
-    turn.textContent = !last ? 'Picking up' : last.role === 'agent' ? 'Caller is speaking' : 'Haan Ji is replying';
+    turn.textContent = !last ? 'Picking up' : last.role === 'agent' ? 'Caller is speaking' : 'Kavalis is replying';
     turn.append(el('span', 'dots'));
     meter.update(call.live_risk);
     hangup.update(call.live_risk);
@@ -874,7 +875,7 @@ function raiseAlert(call) {
 
   if ('Notification' in window && Notification.permission === 'granted') {
     try {
-      new Notification(`Haan Ji: ${$('alert-title').textContent.toLowerCase()}`, { body: message, tag: call.call_id });
+      new Notification(`Kavalis: ${$('alert-title').textContent.toLowerCase()}`, { body: message, tag: call.call_id });
     } catch {
       // Some mobile browsers only allow notifications from a service worker.
     }

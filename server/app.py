@@ -1,4 +1,4 @@
-"""Haan Ji HTTP API. Run: uvicorn server.app:app"""
+"""Kavalis HTTP API. Run: uvicorn server.app:app"""
 import logging
 import os
 import pathlib
@@ -11,12 +11,13 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from server import agent, events, sarvam, security
+from server import agent, events, sarvam, security, voice
 from server import voice_routes
+from server.settings import setting
 from server.store import Store
 from server.turns import Calls, line, now
 
-log = logging.getLogger("haanji")
+log = logging.getLogger("kavalis")
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
@@ -55,22 +56,22 @@ def _backfill(call: dict) -> bool:
 
 
 def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB_DIR) -> FastAPI:
-    app = FastAPI(title="Haan Ji")
-    store = Store(data_dir or os.environ.get("HAANJI_DATA_DIR") or ROOT / "server" / "data")
+    app = FastAPI(title="Kavalis")
+    store = Store(data_dir or setting("DATA_DIR") or ROOT / "server" / "data")
     calls = Calls(store)
     for stored in store.list():
         if _backfill(stored):
             store.save(stored)
     limiter = security.CallLimiter(
-        int(os.environ.get("HAANJI_MAX_CALLS_PER_IP_HOUR") or 10),
-        int(os.environ.get("HAANJI_MAX_CALLS_PER_DAY") or 150),
+        int(setting("MAX_CALLS_PER_IP_HOUR") or 10),
+        int(setting("MAX_CALLS_PER_DAY") or 150),
         [_timestamp(call["started_at"]) for call in store.list() if call.get("started_at")],
     )
     app.add_middleware(security.NoStore)
-    owner_token = os.environ.get("HAANJI_OWNER_TOKEN")
+    owner_token = setting("OWNER_TOKEN")
     app.add_middleware(security.OwnerGate, token=owner_token)
     # Added after the gate so it wraps it: preflights need no token and a 401 stays readable.
-    origins = [o.strip().rstrip("/") for o in os.environ.get("HAANJI_ALLOWED_ORIGINS", "").split(",")]
+    origins = [o.strip().rstrip("/") for o in (setting("ALLOWED_ORIGINS") or "").split(",")]
     if any(origins):
         app.add_middleware(
             CORSMiddleware,
@@ -92,7 +93,7 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
         if refusal:
             raise HTTPException(429, refusal)
         language = agent.DEFAULT_LANGUAGE
-        audio = sarvam.tts(agent.GREETING, language, store.tts_dir)
+        audio, mime = voice.say(agent.GREETING, language, fixed=True)
         call = {
             "call_id": uuid.uuid4().hex,
             "started_at": now(),
@@ -111,6 +112,7 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             "call_id": call["call_id"],
             "reply_text": agent.GREETING,
             "reply_audio_b64": audio,
+            "reply_audio_mime": mime,
             "language": language,
         }
 
