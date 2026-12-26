@@ -21,7 +21,7 @@ def spy(monkeypatch):
     spy = Spy()
     _fake_sarvam(monkeypatch, spy)
 
-    def chat(messages):
+    def chat(messages, model=None):
         if "You summarise" in messages[0]["content"]:
             return '{"who": "Sample", "what": "A sample call", "two_line": "One.\\nTwo."}'
         return json.dumps({"reply": REPLY, "done": False}, ensure_ascii=False)

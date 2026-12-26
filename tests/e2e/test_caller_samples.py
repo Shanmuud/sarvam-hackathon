@@ -104,7 +104,7 @@ LONG_REPLY = "సరే అండి, మీ మెసేజ్ ఓనర్‌�
 # The demo draws the caller page about 470 and 540 pixels tall in these windows.
 @pytest.mark.parametrize("width, height", [(900, 620), (1280, 620)])
 def test_the_newest_subtitle_is_whole_in_a_small_demo_window(page, base_url, monkeypatch, width, height):
-    monkeypatch.setattr(sarvam, "chat", lambda messages: json.dumps({"reply": LONG_REPLY, "done": False}))
+    monkeypatch.setattr(sarvam, "chat", lambda messages, model=None: json.dumps({"reply": LONG_REPLY, "done": False}))
     page.set_viewport_size({"width": width, "height": height})
     page.goto(f"{base_url}/demo/")
     caller = page.frame_locator("#callerFrame")
