@@ -15,7 +15,7 @@
   const note = $('note');
   const wide = matchMedia('(min-width: 900px) and (min-height: 620px)');
   const column = matchMedia('(min-width: 1200px) and (min-height: 620px)'); // The rail has its own column.
-  const roomy = matchMedia('(min-width: 1200px) and (min-height: 720px)'); // Room to open the voices unasked.
+  const roomy = matchMedia('(min-width: 1200px) and (min-height: 768px)'); // Room to open the voices unasked.
 
   let mock = new URLSearchParams(location.search).get('mock') === '1';
   let run = 0; // Goes up on every restart or takeover, which stops the older mock caller.

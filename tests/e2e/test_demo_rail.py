@@ -195,7 +195,7 @@ def is_open(page):
     return page.locator("#compare").evaluate("node => node.open")
 
 
-@pytest.mark.parametrize("width, height, opened", [(1280, 620, False), (1280, 720, True)])
+@pytest.mark.parametrize("width, height, opened", [(1280, 620, False), (1280, 720, False), (1280, 768, True)])
 def test_the_compare_panel_opens_by_itself_only_when_there_is_room(page, base_url, width, height, opened):
     page.set_viewport_size({"width": width, "height": height})
     page.route(COMPARE, fake_compare)
@@ -366,3 +366,23 @@ def test_a_briefing_is_not_credited_when_the_latest_model_is_not_configured(page
     page.wait_for_timeout(200)
 
     expect(lit(page, "tts")).to_have_attribute("data-lit", "false")
+
+
+# The column scrolls without showing it, so anything past its foot, like the credit note, is missed.
+@pytest.mark.parametrize("width, height", [(1200, 720), (1280, 720), (1200, 768), (1280, 768), (1920, 1080)])
+def test_the_rail_fits_its_column_before_and_after_a_call(page, base_url, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    page.route(COMPARE, fake_compare)
+    page.goto(f"{base_url}/demo/")
+    expect(page.locator("#compare")).to_be_visible()
+    hidden = "() => { const rail = document.querySelector('.rail'); return rail.scrollHeight - rail.clientHeight; }"
+    assert page.evaluate(hidden) <= 0, "on load"
+
+    caller = page.frame(url=re.compile(r"/caller/"))
+    report = "data => parent.postMessage({source: 'haanji-caller', ...data}, location.origin)"
+    for event in ("upload", "reply", "playback", "live_risk", "owner_relayed"):
+        caller.evaluate(report, {"event": event})
+    caller.evaluate(report, {"event": "turn", "ms": 3141})
+    expect(lit(page, "translate")).to_have_attribute("data-lit", "true")
+
+    assert page.evaluate(hidden) <= 0, "with the pills lit"
