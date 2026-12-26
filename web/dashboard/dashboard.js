@@ -123,9 +123,12 @@ let toastTimer;
 function toast(message) {
   const node = $('toast');
   node.textContent = message;
-  node.hidden = false;
+  node.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { node.hidden = true; }, 2600);
+  toastTimer = setTimeout(() => {
+    node.classList.remove('show');
+    node.textContent = '';
+  }, 2600);
 }
 
 /* ---------- shared pieces ---------- */
@@ -149,10 +152,13 @@ function paintBlock(button) {
 function actionRow(call) {
   const row = el('div', 'actions');
 
-  const back = el('button', 'btn', 'Call back');
-  back.type = 'button';
-  // The call data carries no phone number, so this cannot dial yet.
-  back.addEventListener('click', () => toast('Calling back is not connected yet'));
+  // Offered only when the call carries a number to dial.
+  const number = String(call.caller_number || '').replace(/[^\d+]/g, '');
+  if (number) {
+    const back = el('a', 'btn', 'Call back');
+    back.href = `tel:${number}`;
+    row.append(back);
+  }
 
   const block = el('button', 'btn btn-block');
   block.type = 'button';
@@ -166,7 +172,7 @@ function actionRow(call) {
     toast(blocked.has(id) ? 'Caller blocked' : 'Caller unblocked');
   });
 
-  row.append(back, block);
+  row.append(block);
   return row;
 }
 
@@ -197,6 +203,7 @@ const pendingSince = new Map();
 const overdue = new Set();
 const FORGOTTEN = 'The server no longer has this call.';
 const retrying = new Set();
+const retryErrors = new Map(); // shown under Retry until dismissed, or a retry works
 
 // ready, pending, late, failed or empty. A server without summary_status only gives the summary.
 function summaryState(call) {
@@ -224,6 +231,7 @@ async function retrySummary(call) {
   const id = call.call_id;
   if (retrying.has(id)) return;
   retrying.add(id);
+  retryErrors.delete(id);
   paint();
   try {
     const next = await source.retrySummary(id);
@@ -232,7 +240,9 @@ async function retrySummary(call) {
     upsert(next);
   } catch (error) {
     console.warn('Could not retry the summary:', error.message);
-    if (!hideIfMissing(error, 'retry')) toast(forgotten(error) ? FORGOTTEN : 'Could not retry. Please try again');
+    if (!hideIfMissing(error, 'retry')) {
+      retryErrors.set(id, forgotten(error) ? FORGOTTEN : 'Could not retry. Please try again.');
+    }
   } finally {
     retrying.delete(id);
     paint();
@@ -243,6 +253,21 @@ function verdictLabel(call) {
   const state = summaryState(call);
   if (state === 'ready') return VERDICTS[verdictOf(call)];
   return state === 'pending' ? 'Checking' : 'No verdict';
+}
+
+function retryFailure(id) {
+  const box = el('div', 'retry-failure');
+  box.setAttribute('role', 'alert');
+  const dismiss = el('button', 'btn', 'Dismiss');
+  dismiss.type = 'button';
+  dismiss.addEventListener('click', () => {
+    const slot = dismiss.closest('.summary-slot');
+    retryErrors.delete(id);
+    paint();
+    slot?.focus();
+  });
+  box.append(el('p', '', retryErrors.get(id)), dismiss);
+  return box;
 }
 
 function summaryBody(call) {
@@ -278,6 +303,7 @@ function summaryBody(call) {
       slot?.focus();
     });
     body.append(retry);
+    if (retryErrors.has(call.call_id)) body.append(retryFailure(call.call_id));
   }
 
   if (ENDED_BY[call.ended_by]) body.append(el('p', 'ended-by', ENDED_BY[call.ended_by]));
@@ -292,6 +318,9 @@ function summaryBody(call) {
 // Chat bubbles that only append or patch, so scroll position survives each poll.
 function createTranscript() {
   const box = el('div', 'transcript');
+  box.tabIndex = 0;
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', 'Transcript');
 
   function update(messages = []) {
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
@@ -347,7 +376,8 @@ function announceSummaries(ended) {
 }
 
 const signature = (call) => JSON.stringify(
-  [call.status, call.summary, summaryState(call), call.ended_by, call.pending_owner_messages],
+  [call.status, call.summary, summaryState(call), call.ended_by, call.pending_owner_messages,
+    call.caller_number, retryErrors.get(call.call_id)],
 );
 
 /* ---------- live risk and takeover ---------- */
@@ -1045,12 +1075,14 @@ async function refresh() {
     for (const [id, call] of arrivals) calls.set(id, call);
     loaded = true;
     $('locked').hidden = true;
+    $('history-section').hidden = false;
     paint();
   } catch (error) {
     stale = true;
     console.warn('Could not load calls:', error.message);
     const locked = error.status === 401 || error.status === 403;
     $('locked').hidden = !locked;
+    $('history-section').hidden = locked;
     setStatus('offline', locked ? 'Needs owner link' : 'Reconnecting');
   } finally {
     arrivals = null;

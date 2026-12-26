@@ -66,7 +66,7 @@
     </div>
 
     <div class="column">
-      <section aria-label="Call history">
+      <section id="history-section" aria-label="Call history">
         <h2 class="section-title">History</h2>
         <div id="history" class="history"></div>
         <p id="history-empty" class="empty" hidden>No past calls yet.</p>
@@ -82,6 +82,6 @@
   <!-- Always here, so a screen reader hears what is written into it. -->
   <p id="announce" class="visually-hidden" role="status"></p>
 
-  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

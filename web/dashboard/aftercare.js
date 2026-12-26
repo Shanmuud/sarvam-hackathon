@@ -134,6 +134,8 @@ function createEvidence() {
 
   const report = el('pre', 'evidence-text');
   report.tabIndex = 0;
+  report.setAttribute('role', 'group');
+  report.setAttribute('aria-label', 'Scam call report');
 
   const copy = el('button', 'btn', 'Copy');
   copy.type = 'button';

@@ -8,6 +8,7 @@ import copy
 import datetime
 import json
 import os
+import pathlib
 import queue
 import re
 import threading
@@ -1054,7 +1055,7 @@ def test_a_forgotten_call_does_not_take_the_control_from_other_calls(page, serve
     else:
         row = open_history(page)
         control = row.locator(".retry" if feature == "retry" else ".listen")
-        said = page.locator("#toast" if feature == "retry" else "#history .briefing-status")
+        said = page.locator("#history .retry-failure p" if feature == "retry" else "#history .briefing-status")
 
     control.click()
 
@@ -1539,3 +1540,160 @@ def test_a_finished_card_keeps_its_verdict_and_time_whole_at_double_text_size(pa
         return (node.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)) / parseFloat(s.lineHeight); }"""
     for selector in ("#fresh .card-top .verdict", "#fresh .card-top .meta"):
         assert page.locator(selector).evaluate(lines) < 1.5, f"{selector} is broken over two lines"
+
+
+# ---------- the last UI review pass ----------
+
+
+def test_the_toast_is_on_the_page_before_it_has_anything_to_say(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call())
+    open_dashboard(page, base_url)
+    toast = page.locator("#toast")
+    expect(toast).to_have_attribute("role", "status")
+    expect(toast).to_have_attribute("aria-live", "polite")
+    assert toast.evaluate("node => getComputedStyle(node).display") != "none"
+    assert height_of(toast) <= 1, "not seen until it speaks"
+
+    open_history(page).locator(".btn-block").click()
+
+    expect(toast).to_have_text("Caller blocked")
+    assert height_of(toast) > 20
+
+
+def failed_retry(page, serve):
+    backend, base_url = serve()
+    backend.failing["retry"] = 500
+    backend.put(make_call(verdict=None, summary_status="failed"))
+    open_dashboard(page, base_url)
+    item = open_history(page)
+    item.locator(".retry").click()
+    error = item.locator(".retry-failure")
+    expect(error).to_contain_text("Could not retry. Please try again.")
+    return backend, item, error
+
+
+def test_a_retry_error_stays_until_it_is_dismissed(page, serve):
+    _, _, error = failed_retry(page, serve)
+    expect(error).to_have_attribute("role", "alert")
+    page.wait_for_timeout(3_500)
+    expect(error).to_be_visible()
+    dismiss = error.get_by_role("button", name="Dismiss")
+    assert height_of(dismiss) >= 48
+
+    dismiss.click()
+
+    expect(error).to_have_count(0)
+
+
+def test_a_retry_that_succeeds_clears_the_error(page, serve):
+    backend, item, error = failed_retry(page, serve)
+    del backend.failing["retry"]
+
+    item.locator(".retry").click()
+
+    expect(item.locator(".two-line")).to_have_text("A fake bank call.")
+    expect(error).to_have_count(0)
+
+
+def test_the_transcript_and_report_boxes_are_named_and_reachable_by_keyboard(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call())
+    open_dashboard(page, base_url)
+    item = open_history(page)
+
+    for selector, name in ((".transcript", "Transcript"), (".evidence-text", "Scam call report")):
+        box = item.locator(selector)
+        expect(box).to_have_attribute("tabindex", "0")
+        expect(box).to_have_attribute("role", "group")
+        expect(box).to_have_attribute("aria-label", name)
+
+
+def test_the_whole_report_shows_on_a_phone(page, serve):
+    backend, base_url = serve()
+    call = make_call()
+    call["transcript"] += [{"role": "caller", "text": f"Line {n}: tell me the OTP now, sir, or the account closes.",
+                            "ts": "2026-12-26T09:30:09.000Z"} for n in range(6)]
+    backend.put(call)
+    page.set_viewport_size(SMALL_PHONE)
+    open_dashboard(page, base_url)
+
+    report = open_history(page).locator(".evidence-text")
+
+    expect(report).to_contain_text("Line 5")
+    assert report.evaluate("node => node.scrollHeight <= node.clientHeight + 1")
+
+
+def test_call_back_is_not_offered_without_a_number(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call())
+    open_dashboard(page, base_url)
+
+    item = open_history(page)
+
+    expect(item.locator(".btn-block")).to_be_visible()
+    expect(item.get_by_text("Call back", exact=True)).to_have_count(0)
+
+
+def test_call_back_dials_the_number_the_call_came_with(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(caller_number="+91 98765 43210"))
+    open_dashboard(page, base_url)
+
+    link = open_history(page).get_by_role("link", name="Call back")
+
+    expect(link).to_have_attribute("href", "tel:+919876543210")
+    assert height_of(link) >= 48
+
+
+def test_styles_take_colours_and_spacing_from_tokens():
+    css = (pathlib.Path(__file__).parents[2] / "web" / "dashboard" / "dashboard.css").read_text(encoding="utf-8")
+    rules = re.sub(r"/\*.*?\*/", "", css[css.index("}", css.index(":root")) + 1:], flags=re.S)
+
+    assert re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", rules) == []
+    spaced = re.findall(r"(?<![\w-])((?:padding|margin|gap|row-gap|column-gap|border(?:-[a-z]+)*-radius)"
+                        r"(?:-[a-z]+)*)\s*:\s*([^;}]+)", rules)
+    raw = [(name, value) for name, value in spaced if re.search(r"(?<![\w-])[2-9]px|\d\dpx", value)]
+    assert raw == []
+
+
+def test_text_is_large_enough_to_read(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call("live", status="live", verdict=None, pending_owner_messages=[{"text": "Wait"}]))
+    backend.put(make_call("old"))
+    open_dashboard(page, base_url)
+    open_history(page)
+
+    assert page.evaluate("parseFloat(getComputedStyle(document.body).fontSize)") >= 16
+    small = page.evaluate("""() => [...document.querySelectorAll('body *')]
+        .filter((node) => node.checkVisibility() && !node.closest('.visually-hidden, #toast')
+            && [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent.trim())
+            && parseFloat(getComputedStyle(node).fontSize) < 14)
+        .map((node) => `${node.className || node.tagName} ${getComputedStyle(node).fontSize}`)""")
+    assert small == []
+
+
+def test_the_locked_screen_has_no_history_heading(page, serve):
+    backend, base_url = serve()
+    backend.failing["calls"] = 401
+    open_dashboard(page, base_url)
+
+    expect(page.locator("#locked")).to_be_visible()
+    expect(page.get_by_text("History", exact=True)).to_be_hidden()
+
+
+def test_the_bigger_text_still_fits_a_small_phone(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call("live", status="live", verdict=None))
+    backend.put(make_call("old", scam=0.1, verdict="genuine"))
+    page.set_viewport_size({"width": 320, "height": 568})
+    open_dashboard(page, base_url)
+    expect(page.locator("#stream")).to_be_visible()
+    tag = page.locator("#history .verdict.small")
+
+    lines = tag.evaluate("""node => { const s = getComputedStyle(node);
+        return (node.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)) / parseFloat(s.lineHeight); }""")
+    assert lines < 2.5, "the tag takes two lines at most"
+    middle = "node => { const box = node.getBoundingClientRect(); return box.top + box.height / 2; }"
+    assert page.locator("#stream").evaluate(middle) == pytest.approx(
+        page.locator("#status").evaluate(middle), abs=2), "the header chips share one row"
