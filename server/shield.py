@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from server import agent, sarvam, voice
 
-log = logging.getLogger("haanji")
+log = logging.getLogger("kavalis")
 
 MAX_SECONDS = 30  # the most Saaras takes in one request
 MAX_BYTES = 10 * 1024 * 1024

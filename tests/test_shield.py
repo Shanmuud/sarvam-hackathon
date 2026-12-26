@@ -300,6 +300,22 @@ def test_checks_are_rate_limited_per_address(fake, monkeypatch, tmp_path):
     assert send(client).status_code == 200
 
 
+def test_one_visitor_using_up_their_checks_does_not_stop_another(fake, monkeypatch, tmp_path):
+    monkeypatch.setenv("KAVALIS_MAX_CALLS_PER_IP_HOUR", "1")
+    app = create_app(data_dir=tmp_path / "data", web_dir=tmp_path / "web")
+    first, second = TestClient(app), TestClient(app)
+
+    assert [send(first).status_code for _ in range(2)] == [200, 429]
+    assert send(second).status_code == 200
+
+
+def test_one_network_is_capped_whatever_its_cookies(fake, monkeypatch, tmp_path):
+    monkeypatch.setenv("KAVALIS_MAX_CALLS_PER_NETWORK_HOUR", "2")
+    app = create_app(data_dir=tmp_path / "data", web_dir=tmp_path / "web")
+
+    assert [send(TestClient(app)).status_code for _ in range(3)] == [200, 200, 429]
+
+
 def test_checks_are_rate_limited_per_day(fake, monkeypatch, tmp_path):
     monkeypatch.setenv("HAANJI_MAX_CALLS_PER_DAY", "1")
     client = TestClient(create_app(data_dir=tmp_path / "data", web_dir=tmp_path / "web"))
