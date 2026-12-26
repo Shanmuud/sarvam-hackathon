@@ -6,7 +6,7 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from server import agent, sarvam
+from server import agent, sarvam, sessions
 from server import app as app_module
 from server.app import create_app
 from server.store import Store
@@ -243,6 +243,7 @@ def test_list_is_newest_first_and_survives_restart(client, fake, tmp_path):
     ids = [start(client)["call_id"] for _ in range(3)]
     assert [c["call_id"] for c in client.get("/api/calls").json()] == ids[::-1]
     restarted = TestClient(create_app(data_dir=tmp_path / "data", web_dir=tmp_path / "web"))
+    restarted.cookies = client.cookies  # the same visitor comes back
     assert [c["call_id"] for c in restarted.get("/api/calls").json()] == ids[::-1]
 
 
@@ -497,12 +498,30 @@ def end(client, call_id):
 
 
 def stored_calls(tmp_path):
-    """calls.json read the strict way: NaN and Infinity are not JSON."""
+    """The session files read the strict way: NaN and Infinity are not JSON."""
     def reject(constant):
-        raise AssertionError(f"calls.json holds {constant}, which is not valid JSON")
+        raise AssertionError(f"a stored file holds {constant}, which is not valid JSON")
 
-    text = (tmp_path / "data" / "calls.json").read_text(encoding="utf-8")
-    return json.loads(text, parse_constant=reject)
+    return [
+        call for path in (tmp_path / "data" / "sessions").glob("*.json")
+        for call in json.loads(path.read_text(encoding="utf-8"), parse_constant=reject)
+    ]
+
+
+COOKIE_TOKEN = "t" * 43
+
+
+def seed_own_calls(data, text):
+    """Put stored calls where the visitor holding COOKIE_TOKEN finds them."""
+    folder = data / "sessions"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{sessions.session_id(COOKIE_TOKEN)}.json").write_text(text, encoding="utf-8")
+
+
+def visitor(app):
+    client = TestClient(app)
+    client.cookies.set(sessions.COOKIE, COOKIE_TOKEN)
+    return client
 
 
 def chats(fake, marker):
@@ -732,7 +751,7 @@ def test_store_refuses_to_write_invalid_json(tmp_path):
     assert store.get("a") == {"call_id": "a", "score": 1}
 
     store.save({"call_id": "b", "score": 2})  # the bad value must not linger in memory
-    assert [call["call_id"] for call in store.list()] == ["b", "a"]
+    assert [call["call_id"] for call in store.all_calls()] == ["b", "a"]
 
 
 def test_store_repairs_a_file_that_already_holds_nan(tmp_path):
@@ -743,17 +762,18 @@ def test_store_repairs_a_file_that_already_holds_nan(tmp_path):
     store = Store(data)
     assert store.get("a") == {"call_id": "a", "scores": [None, None, None, 1]}
     store.save({"call_id": "b"})
-    assert [call["call_id"] for call in store.list()] == ["b", "a"]
+    assert [call["call_id"] for call in store.all_calls()] == ["b", "a"]
 
 
 @pytest.mark.parametrize("prism_status", [200, 500])
 def test_live_call_with_null_risk_scores_takes_another_turn(fake, tmp_path, prism_status):
     data = tmp_path / "data"
     data.mkdir()
-    (data / "calls.json").write_text(
+    seed_own_calls(
+        data,
         '[{"call_id": "old", "status": "live", "language": "hi-IN", "transcript": [], "summary": null, '
-        '"live_risk": {"genuine": NaN, "spam": NaN, "scam": NaN, "reason": ""}}]', encoding="utf-8")
-    client = TestClient(create_app(data_dir=data, web_dir=tmp_path / "web"))
+        '"live_risk": {"genuine": NaN, "spam": NaN, "scam": NaN, "reason": ""}}]')
+    client = visitor(create_app(data_dir=data, web_dir=tmp_path / "web"))
     fake.prism_status = prism_status
 
     assert say(client, "old").status_code == 200

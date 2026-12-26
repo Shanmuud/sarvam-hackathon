@@ -7,8 +7,8 @@ KEEP_ALIVE = 15  # seconds of silence before a comment is sent, so nothing drops
 BACKLOG = 100  # events held for a reader that has fallen behind
 
 
-async def stream(store: Store):
-    """One reader's events. Saves come from worker threads and are handed to this event loop."""
+async def stream(store: Store, session: str):
+    """One reader's events, of their own session's calls. Saves come from worker threads and are handed to this event loop."""
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[str] = asyncio.Queue(BACKLOG)
 
@@ -20,7 +20,7 @@ async def stream(store: Store):
     def listen(data: str) -> None:
         loop.call_soon_threadsafe(offer, data)
 
-    store.subscribe(listen)
+    store.subscribe(listen, session)
     try:
         yield ": connected\n\n"
         while True:

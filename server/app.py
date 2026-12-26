@@ -3,17 +3,17 @@ import logging
 import os
 import pathlib
 import uuid
-from datetime import datetime
 
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from server import agent, events, sarvam, security
+from server import agent, events, sarvam, security, sessions
 from server import voice_routes
-from server.store import Store
+from server.sessions import current_session
+from server.store import Store, timestamp
 from server.turns import Calls, line, now
 
 log = logging.getLogger("haanji")
@@ -27,10 +27,6 @@ MAX_PENDING_MESSAGES = 3  # keeps one spoken reply short
 
 class OwnerMessage(BaseModel):
     text: str = Field(max_length=MAX_OWNER_CHARS)
-
-
-def _timestamp(iso: str) -> float:
-    return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
 
 
 def _backfill(call: dict) -> bool:
@@ -58,14 +54,18 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
     app = FastAPI(title="Haan Ji")
     store = Store(data_dir or os.environ.get("HAANJI_DATA_DIR") or ROOT / "server" / "data")
     calls = Calls(store)
-    for stored in store.list():
+    for stored in store.all_calls():
         if _backfill(stored):
             store.save(stored)
+    per_day = int(os.environ.get("HAANJI_MAX_CALLS_PER_DAY") or 150)
     limiter = security.CallLimiter(
         int(os.environ.get("HAANJI_MAX_CALLS_PER_IP_HOUR") or 10),
-        int(os.environ.get("HAANJI_MAX_CALLS_PER_DAY") or 150),
-        [_timestamp(call["started_at"]) for call in store.list() if call.get("started_at")],
+        int(os.environ.get("KAVALIS_MAX_CALLS_PER_NETWORK_HOUR") or per_day),  # off unless set
+        per_day,
+        [timestamp(call["started_at"]) for call in store.all_calls() if call.get("started_at")],
     )
+    trust_proxy = os.environ.get("KAVALIS_TRUST_PROXY") == "1"
+    app.add_middleware(sessions.SessionCookie, trust_proxy=trust_proxy)
     app.add_middleware(security.NoStore)
     owner_token = os.environ.get("HAANJI_OWNER_TOKEN")
     app.add_middleware(security.OwnerGate, token=owner_token)
@@ -86,9 +86,20 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
         status = f" (HTTP {exc.status})" if exc.status else ""
         return JSONResponse({"detail": f"Sarvam request failed{status}"}, status_code=502)
 
+    def own_call(call_id: str, session: str = Depends(current_session)) -> None:
+        """404, as for no call at all, so that ids of other visitors' calls cannot be told apart."""
+        if not store.owns(call_id, session):
+            raise HTTPException(404, "No such call")
+
+    owned = [Depends(own_call)]
+
+    @app.get("/healthz")
+    def healthz():
+        return {"status": "ok"}
+
     @app.post("/api/calls")
-    def start_call(request: Request):
-        refusal = limiter.refusal(request.client.host if request.client else "unknown")
+    def start_call(request: Request, session: str = Depends(current_session)):
+        refusal = limiter.refusal(session, security.client_ip(request.scope, trust_proxy))
         if refusal:
             raise HTTPException(429, refusal)
         language = agent.DEFAULT_LANGUAGE
@@ -106,7 +117,7 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             "ended_by": None,
             "hangup_requested": False,
         }
-        store.save(call)
+        store.save(call, session)
         return {
             "call_id": call["call_id"],
             "reply_text": agent.GREETING,
@@ -114,9 +125,8 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             "language": language,
         }
 
-    @app.post("/api/calls/{call_id}/turn")
+    @app.post("/api/calls/{call_id}/turn", dependencies=owned)
     def turn(call_id: str, background: BackgroundTasks, audio: UploadFile = File(...)):
-        calls.require(call_id)
         data = audio.file.read(MAX_AUDIO_BYTES + 1)
         if not data:
             raise HTTPException(400, "Empty audio")
@@ -128,9 +138,8 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             background.add_task(calls.finish, call_id)
         return reply
 
-    @app.post("/api/calls/{call_id}/owner_message")
+    @app.post("/api/calls/{call_id}/owner_message", dependencies=owned)
     def owner_message(call_id: str, message: OwnerMessage):
-        calls.require(call_id)
         text = message.text.strip()
         if not text:
             raise HTTPException(400, "Empty message")
@@ -143,43 +152,41 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             queue.append({"text": text, "ts": now()})
         return call
 
-    @app.post("/api/calls/{call_id}/end")
+    @app.post("/api/calls/{call_id}/end", dependencies=owned)
     def end_call(call_id: str, request: Request):
-        calls.require(call_id)
         call = calls.finish(call_id, ended_by="caller")
         if owner_token and not security.from_owner(request.scope["headers"], owner_token):
             # A caller may end the call, but the record of it is the owner's.
             return {"call_id": call_id, "status": call["status"]}
         return call
 
-    @app.post("/api/calls/{call_id}/hangup")
+    @app.post("/api/calls/{call_id}/hangup", dependencies=owned)
     def hang_up_call(call_id: str):
-        calls.require(call_id)
         with calls.editing(call_id) as call:
             if call["status"] != "live":
                 raise HTTPException(409, "Call has ended")
             call["hangup_requested"] = True
         return call
 
-    @app.post("/api/calls/{call_id}/summary/retry")
+    @app.post("/api/calls/{call_id}/summary/retry", dependencies=owned)
     def retry_summary(call_id: str):
         if calls.require(call_id)["status"] != "ended":
             raise HTTPException(409, "Call is still live")
         return calls.finish(call_id, owner=True)
 
     @app.get("/api/events")
-    async def call_events():
+    async def call_events(session: str = Depends(current_session)):
         return StreamingResponse(
-            events.stream(store),
+            events.stream(store, session),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
     @app.get("/api/calls")
-    def list_calls():
-        return store.list()
+    def list_calls(session: str = Depends(current_session)):
+        return store.list(session)
 
-    @app.get("/api/calls/{call_id}")
+    @app.get("/api/calls/{call_id}", dependencies=owned)
     def get_call(call_id: str):
         return calls.require(call_id)
 

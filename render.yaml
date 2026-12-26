@@ -1,0 +1,24 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# sync: false means Render asks for the value in its dashboard. No values are kept here.
+services:
+  - type: web
+    name: kavalis
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /healthz
+    envVars:
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: SARVAM_EXPRESSIVE_TTS_MODEL
+        sync: false
+      - key: KAVALIS_TRUST_PROXY
+        value: "1"
+      # Caps on new calls. Leave empty for the defaults (see README, "Security settings").
+      # The network cap is off by default.
+      - key: HAANJI_MAX_CALLS_PER_IP_HOUR
+        sync: false
+      - key: KAVALIS_MAX_CALLS_PER_NETWORK_HOUR
+        sync: false
+      - key: HAANJI_MAX_CALLS_PER_DAY
+        sync: false
