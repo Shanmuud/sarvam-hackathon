@@ -225,3 +225,23 @@ def test_healthz_answers_without_a_token_or_a_key(make_app, monkeypatch):
     monkeypatch.delenv("SARVAM_API_KEY")
     response = client.get("/healthz")
     assert (response.status_code, response.json()) == (200, {"status": "ok"})
+
+
+# --- The voice-note shield is for judges too ---------------------------------
+
+def test_with_a_token_set_the_voice_note_is_public_and_the_call_list_is_not(make_app):
+    app = make_app(HAANJI_OWNER_TOKEN="s3cret")
+    app.add_api_route("/api/shield/voice-note", lambda: {"ok": True}, methods=["POST"])
+    client = TestClient(app)
+    assert client.post("/api/shield/voice-note").status_code == 200
+    assert client.get("/api/calls").status_code == 401
+
+
+@pytest.mark.parametrize("method, path", [
+    ("GET", "/api/shield/voice-note"),
+    ("POST", "/api/shield/voice-note/more"),
+    ("POST", "/api/shield/other"),
+])
+def test_nothing_else_of_the_shield_is_public(make_app, method, path):
+    client = TestClient(make_app(HAANJI_OWNER_TOKEN="s3cret"))
+    assert client.request(method, path).status_code == 401

@@ -24,11 +24,14 @@ PROXY_NETWORKS = [ipaddress.ip_network(cidr) for cidr in """
 SCRIPTED_DEMO = "add ?mock=1 to the page address to watch the scripted demo, which needs no call."
 # What a caller needs: everything else under /api/ belongs to the owner.
 CALLER_POSTS = re.compile(r"/api/calls(/[^/]+/(turn|end))?")
+VOICE_NOTE_PATH = "/api/shield/voice-note"  # the shield anyone may try
 EVENTS_PATH = "/api/events"  # EventSource cannot send headers, so this one takes ?token=
 
 
 def _is_public(method: str, path: str) -> bool:
-    return path.startswith("/api/demo/") or (method == "POST" and bool(CALLER_POSTS.fullmatch(path)))
+    if method == "POST" and (path == VOICE_NOTE_PATH or CALLER_POSTS.fullmatch(path)):
+        return True
+    return path.startswith("/api/demo/")
 
 
 def _route_path(scope) -> str:

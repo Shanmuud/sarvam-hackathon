@@ -39,7 +39,7 @@ Set these as environment variables. With none set the app is in demo mode: anyon
 
 | Variable | Default | Effect |
 |---|---|---|
-| `HAANJI_OWNER_TOKEN` | unset (open) | Every `/api/*` route needs the header `X-Owner-Token`, except the ones a caller uses: `POST /api/calls`, `POST /api/calls/{id}/turn`, `POST /api/calls/{id}/end` and `/api/demo/*`. `/api/events` also accepts `?token=`. |
+| `HAANJI_OWNER_TOKEN` | unset (open) | Every `/api/*` route needs the header `X-Owner-Token`, except the ones a caller uses: `POST /api/calls`, `POST /api/calls/{id}/turn`, `POST /api/calls/{id}/end`, `POST /api/shield/voice-note` and `/api/demo/*`. `/api/events` also accepts `?token=`. |
 | `HAANJI_ALLOWED_ORIGINS` | unset (same origin only) | Comma-separated origins allowed to call the API from a browser (CORS). Their requests carry no session cookie, so they cannot continue a call they start. |
 | `HAANJI_MAX_CALLS_PER_IP_HOUR` | `10` | New calls one visitor (session and address) may start per hour, then `429`. |
 | `KAVALIS_MAX_CALLS_PER_NETWORK_HOUR` | the daily cap (off) | New calls per hour from one address, whatever the cookie, then `429`. Without it, a client that throws its cookie away is held only by the daily cap. |
