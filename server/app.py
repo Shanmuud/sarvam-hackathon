@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from server import agent, events, sarvam, security
+from server import voice_routes
 from server.store import Store
 from server.turns import Calls, line, now
 
@@ -181,6 +182,8 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
     @app.get("/api/calls/{call_id}")
     def get_call(call_id: str):
         return calls.require(call_id)
+
+    app.include_router(voice_routes.build_router(store))
 
     # Mounted last so /api wins. html=True serves caller/index.html at /caller.
     if web_dir.is_dir():

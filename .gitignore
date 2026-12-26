@@ -6,3 +6,6 @@ __pycache__/
 .venv/
 *.wav
 *.mp3
+# Call data, TTS cache and private beta logs
+data/
+BETA_FEEDBACK.md
