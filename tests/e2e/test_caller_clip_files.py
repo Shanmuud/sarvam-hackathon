@@ -1,6 +1,7 @@
 """The bundled sample-caller clips and the script that makes them. No browser, no network."""
 import io
 import pathlib
+import shutil
 import wave
 
 import pytest
@@ -93,3 +94,22 @@ def test_the_round_trip_check(heard, problem):
     line = make_clips.Line("x", "hi-IN", "voice", "text", [("kyc", "केवाईसी"), ("sbi", "एसबीआई")])
 
     assert make_clips.check(line, heard) == problem
+
+
+def test_the_flash_flag_beats_the_configured_model(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv(make_clips.MODEL_VAR, "private-model")
+    asked = []
+
+    def bundled_clip(line, model):
+        asked.append(model)
+        return CLIPS / f"{line.name}.wav"
+
+    monkeypatch.setattr(make_clips, "raw_speech", bundled_clip)
+    monkeypatch.setattr(make_clips, "resample", lambda source, target, rate: shutil.copy(source, target))
+    monkeypatch.setattr(make_clips, "CLIPS_DIR", tmp_path)
+    monkeypatch.setattr(make_clips.sarvam, "stt", lambda data: ("", "hi-IN"))
+
+    make_clips.main(["--flash"])
+
+    assert asked == ["bulbul:v4-flash"] * len(NAMES)
+    assert "voice model: bulbul:v4-flash" in capsys.readouterr().out

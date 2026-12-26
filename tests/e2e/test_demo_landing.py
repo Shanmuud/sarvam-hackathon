@@ -20,8 +20,19 @@ def test_the_product_list_names_the_new_voice_and_a_working_translate():
     assert "In progress" not in TEXT
 
 
-def test_the_page_says_which_voice_speaks_live_replies_today():
-    assert "Live replies use Bulbul v3 today." in TEXT
+def test_the_page_says_which_voice_speaks_what():
+    assert "Live replies use Bulbul v3; the sample callers use Bulbul v4 Flash." in TEXT
+
+
+def test_the_latest_model_is_only_claimed_for_the_briefing_and_the_comparison():
+    assert "the parent briefing and the Compare voices panel" in TEXT
+    assert "heard in the sample callers" not in TEXT
+    assert "sample scam callers" not in TEXT
+
+
+def test_the_page_attributes_no_timing_to_the_latest_model():
+    assert "the time each one took" not in TEXT
+    assert not re.search(r"\d+\s*ms\b", TEXT)
 
 
 def test_the_page_states_no_statistics():

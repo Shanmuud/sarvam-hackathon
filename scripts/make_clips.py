@@ -1,10 +1,13 @@
 """Makes the sample-caller clips in web/caller/clips/. Spends Sarvam credits; the wavs are committed.
 
-Run from the repo root: python scripts/make_clips.py [name ...]   (needs SARVAM_API_KEY and ffmpeg)
+Run from the repo root: python scripts/make_clips.py --flash [name ...]   (needs SARVAM_API_KEY and ffmpeg)
 
-The voice model is read from SARVAM_EXPRESSIVE_TTS_MODEL. That value is private: it is never printed,
-so neither are response bodies or raw exceptions from the text-to-speech call, which can quote it.
+Make the committed clips with --flash: this repo is public, and audio from a beta model stays out of it.
+--flash uses bulbul:v4-flash with the emotion tags stripped. Without it the voice model is read from
+SARVAM_EXPRESSIVE_TTS_MODEL. That value is private: it is never printed, so neither are response bodies
+or raw exceptions from the text-to-speech call, which can quote it.
 """
+import argparse
 import base64
 import hashlib
 import io
@@ -145,10 +148,14 @@ def seconds(data: bytes) -> float:
         return w.getnframes() / w.getframerate()
 
 
-def main(names: list[str]) -> int:
-    model = tts_model()
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Make the sample-caller clips.")
+    parser.add_argument("--flash", action="store_true", help=f"use {FLASH_MODEL}, whatever {MODEL_VAR} says")
+    parser.add_argument("names", nargs="*", help="clips to check with Saaras (default: all)")
+    args = parser.parse_args(argv)
+    model = FLASH_MODEL if args.flash else tts_model()
     print(f"voice model: {'bulbul:v4-flash' if model == FLASH_MODEL else 'from ' + MODEL_VAR}")
-    wanted = [line for line in LINES if not names or line.name in names]
+    wanted = [line for line in LINES if not args.names or line.name in args.names]
     raw = {line.name: raw_speech(line, model) for line in LINES}
     CLIPS_DIR.mkdir(parents=True, exist_ok=True)
 

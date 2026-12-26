@@ -259,7 +259,7 @@
     resetRail();
     voice.pause();
     if (mock) compare.hidden = true;
-    else showSample(chosen);
+    else showSample(chosen).catch((error) => console.warn('Could not show the voice sample:', error.message));
 
     callerFrame.onload = () => {
       // Frames start on about:blank, which has no call button to press.

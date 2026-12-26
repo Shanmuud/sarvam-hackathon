@@ -512,7 +512,8 @@
         pause.remove();
         if (call !== current) return;
       }
-      reportProducts(current, data);
+      // Not awaited: the reply must not wait for the product rail.
+      reportProducts(current, data).catch((error) => console.warn('Could not update the product rail:', error.message));
       if (current.sample) {
         current.sample.next += 1;
         current.sample.failures = 0;
@@ -538,7 +539,7 @@
   for (const button of ui.samples.querySelectorAll('[data-scenario]')) {
     button.addEventListener('click', () => {
       unlockPlayer();
-      startCall(button.dataset.scenario);
+      startCall(button.dataset.scenario).catch((error) => console.warn('Could not start the sample:', error.message));
     });
   }
   ui.hangup.addEventListener('click', () => endCall());
