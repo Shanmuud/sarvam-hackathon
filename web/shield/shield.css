@@ -1,0 +1,130 @@
+/* The voice-note shield. Mobile first. Tokens: demo/tokens.css. */
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  min-height: 100vh;
+  margin: 0;
+  background: radial-gradient(50rem 30rem at 85% -5%, var(--teal-glow), transparent 70%) no-repeat, var(--bg);
+  color: var(--ink);
+  font: var(--text-m)/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Nirmala UI",
+    "Noto Sans Devanagari", "Noto Sans Telugu", sans-serif;
+}
+
+h1, h2, h3, p { margin: 0; }
+[hidden] { display: none !important; }
+
+.wrap { width: min(100% - 2rem, 34rem); margin-inline: auto; }
+
+header { padding-block: max(var(--space-3), env(safe-area-inset-top)) var(--space-3); }
+
+.home {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--touch);
+  color: var(--ink);
+  font-size: var(--text-l);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.logo {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.75rem;
+  background: var(--teal-deep);
+}
+
+main { padding-bottom: max(var(--space-5), env(safe-area-inset-bottom)); }
+h1 { font-size: var(--text-xl); line-height: 1.2; }
+.lead { margin-block: var(--space-2) var(--space-4); color: var(--muted); }
+.field { display: block; margin-bottom: var(--space-1); color: var(--muted); font-size: var(--text-s); }
+
+select,
+.upload,
+.play {
+  width: 100%;
+  min-height: var(--touch);
+  border-radius: var(--pill);
+  font: inherit;
+  cursor: pointer;
+}
+
+select {
+  padding-inline: var(--space-3);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+/* Hidden from sight, still reachable by keyboard: the label is what is seen. */
+.file { position: absolute; width: 1px; height: 1px; opacity: 0; }
+
+.upload,
+.play {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-1);
+  border: 0;
+  font-weight: 700;
+}
+
+.upload {
+  margin-top: var(--space-4);
+  padding: var(--space-3);
+  background: var(--saffron);
+  color: var(--on-saffron);
+  font-size: var(--text-l);
+}
+
+.upload:hover { background: var(--saffron-hover); }
+.file:disabled + .upload { opacity: 0.5; cursor: wait; }
+.file:focus-visible + .upload,
+select:focus-visible,
+.play:focus-visible,
+.home:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; }
+
+.hint { margin-top: var(--space-2); color: var(--muted); font-size: var(--text-s); text-align: center; }
+.status { margin-top: var(--space-3); color: var(--teal); font-size: var(--text-l); font-weight: 700; text-align: center; }
+.error { margin-top: var(--space-3); padding: var(--space-3); border: 2px solid var(--saffron); border-radius: var(--radius); }
+
+.result {
+  margin-block: var(--space-4);
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--card-ink);
+  box-shadow: 0 1.5rem 3rem var(--shadow);
+}
+
+.banner { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4); color: var(--white); }
+.banner h2 { font-size: var(--text-xl); line-height: 1.2; }
+/* Focused by the script so that it is read out; it is not a control, so it needs no ring. */
+.banner h2:focus { outline: none; }
+
+.icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--touch);
+  height: var(--touch);
+  border: 3px solid var(--white);
+  border-radius: 50%;
+  font-size: var(--text-xl);
+  font-weight: 800;
+}
+
+[data-verdict="scam"] .banner { background: var(--scam); }
+[data-verdict="suspicious"] .banner { background: var(--spam); }
+/* Not the "genuine" green: finding no signals does not make a note safe. */
+[data-verdict="no_signals"] .banner { background: var(--teal-deep); }
+
+.detail { display: grid; gap: var(--space-3); padding: var(--space-4); }
+.advice { font-size: var(--text-l); font-weight: 600; }
+.play { background: var(--card-ink); color: var(--white); }
+.reason { color: var(--card-muted); }
+.detail h3 { color: var(--card-muted); font-size: var(--text-s); }
+#transcript { padding: var(--space-3); border-radius: 1rem; background: var(--bubble-caller); overflow-wrap: anywhere; }
