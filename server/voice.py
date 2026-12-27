@@ -1,14 +1,21 @@
 """Every spoken line (say), the tone of a reply, and Sarvam's newer TTS models.
 
+KAVALIS_LIVE_VOICE picks the voice of a call:
+  unset        Bulbul v3, as before.
+  flash        every line on Bulbul v4 Flash.
+  expressive   fixed lines on Sarvam's latest TTS model (Flash if it fails), the rest on Flash.
+
 The ID of the expressive model is private. It is read at call time and is kept
 out of errors, logs and cache files.
 """
 import base64
 import hmac
 import json
+import logging
 import os
 import pathlib
 import re
+import threading
 import time
 from datetime import datetime, timezone
 from typing import NamedTuple
@@ -16,13 +23,21 @@ from typing import NamedTuple
 import requests
 
 from server import agent, sarvam
+from server.settings import setting
+
+log = logging.getLogger("kavalis")
 
 FLASH_MODEL = "bulbul:v4-flash"
 MODEL_KEY = "SARVAM_EXPRESSIVE_TTS_MODEL"
 ENV_FILE = sarvam.ROOT / ".env"
 LOG_PATH = sarvam.ROOT / "data" / "tts_beta_log.jsonl"  # private feedback, gitignored
-MAX_CHARS = 500
+MAX_CHARS = 500  # for the latest model
+FLASH_MAX_CHARS = 2500  # what one Flash request takes
 TIMEOUT = 90
+# On a call, how long the caller may be kept waiting for one clip.
+EXPRESSIVE_TIMEOUT = 10  # then Flash speaks the line instead
+FLASH_TIMEOUT = 30
+LIVE_MODES = ("flash", "expressive")
 CACHE_DIR = sarvam.ROOT / "server" / "data" / "tts"  # where say() keeps clips; the app sets its own
 
 # The only tags the expressive model knows; it reads any other tag aloud.
@@ -35,19 +50,21 @@ ANY_TAG = re.compile(r"</?[A-Za-z_]+\s*/?>|\[/?[A-Za-z_]+\]")
 FIRM_SCAM = 0.7
 CRITICAL_FLAGS = {"otp", "money", "identity", "threat"}
 
-# Speaker, pace, pitch and loudness. The last three apply to Bulbul v4 Flash only.
+# Pace, pitch and loudness. They apply to Bulbul v4 Flash only.
 TONES = {
-    "warm": ("ritu_hi_customer_warm", 1.0, 0.05, 1.0),
-    "cautious": ("roopa_hi_companion", 0.9, 0.0, 1.1),
-    "firm": ("ratan_hi_recovery", 0.95, -0.1, 1.3),
-    "brisk": ("shubh_enhi_banking", 1.2, 0.0, 0.9),
+    "warm": (1.0, 0.05, 1.0),
+    "cautious": (0.9, 0.0, 1.1),
+    "firm": (0.95, -0.1, 1.3),
+    "brisk": (1.2, 0.0, 0.9),
 }
-# A persona speaks its own language, so these replace the Hindi speakers above.
-LANGUAGE_SPEAKERS = {
-    "te-IN": {"warm": "kavitha_te_narration", "cautious": "kavitha_te_narration",
-              "firm": "tarun_te_narration", "brisk": "tarun_te_narration"},
-    "ta-IN": dict.fromkeys(TONES, "gokul_ta_narration"),
-}
+
+# One woman per language, whatever the tone. Sarvam's docs list Ritu and Kavitha as female:
+# https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/how-to/change-the-speaker-voice
+# The same page says any v4 persona speaks any language_code, which is how Ritu, whom it also
+# recommends for Tamil, covers the languages with no listed woman of their own.
+DEFAULT_SPEAKER = "ritu_hi_customer_warm"
+SPEAKERS = {"hi-IN": DEFAULT_SPEAKER, "te-IN": "kavitha_te_conversation",
+            "ta-IN": DEFAULT_SPEAKER, "en-IN": DEFAULT_SPEAKER}
 
 
 class Speech(NamedTuple):
@@ -93,8 +110,8 @@ def expressive_model() -> str:
 
 def _settings(language: str, tone: str, expressive: bool) -> dict:
     """Everything a TTS request sends apart from the text."""
-    speaker, pace, pitch, loudness = TONES[tone]
-    speaker = LANGUAGE_SPEAKERS.get(language, {}).get(tone, speaker)
+    pace, pitch, loudness = TONES[tone]
+    speaker = SPEAKERS.get(language, DEFAULT_SPEAKER)
     model = expressive_model() if expressive else FLASH_MODEL
     settings = {"model": model, "language_code": language, "speaker": speaker}
     if model == FLASH_MODEL:
@@ -102,10 +119,15 @@ def _settings(language: str, tone: str, expressive: bool) -> dict:
     return settings
 
 
+def _keyed(data: dict) -> str:
+    """A cache name for data. Keyed with the API key, so the model ID cannot be guessed from it."""
+    encoded = json.dumps(data, sort_keys=True).encode()
+    return hmac.new(sarvam.api_key().encode(), encoded, "sha256").hexdigest()
+
+
 def setup_key(language: str, tone: str, expressive: bool) -> str:
-    """Names a voice setup in caches. Keyed with the API key, so the model ID cannot be guessed from it."""
-    setup = json.dumps(_settings(language, tone, expressive), sort_keys=True)
-    return hmac.new(sarvam.api_key().encode(), setup.encode(), "sha256").hexdigest()[:16]
+    """Names a voice setup in caches."""
+    return _keyed(_settings(language, tone, expressive))[:16]
 
 
 def strip_tags(text: str, keep: set[str] = frozenset()) -> str:
@@ -141,20 +163,27 @@ def _mime(audio: bytes) -> str:
     return "audio/wav"
 
 
-def speak(text: str, language: str, tone: str, expressive: bool = False) -> Speech:
+def _payload(text: str, settings: dict) -> dict:
+    """The request body: text made fit for the model in settings."""
+    flash = settings["model"] == FLASH_MODEL
+    text = strip_tags(text, keep=frozenset() if flash else KNOWN_TAGS)
+    return settings | {"text": clip(text, FLASH_MAX_CHARS if flash else MAX_CHARS)}
+
+
+def speak(text: str, language: str, tone: str, expressive: bool = False, timeout: float = TIMEOUT) -> Speech:
     """Text spoken in one of the TONES, by the expressive model if asked. REST only."""
     settings = _settings(language, tone, expressive)
     model, speaker = settings["model"], settings["speaker"]
-    text = clip(strip_tags(text, keep=frozenset() if model == FLASH_MODEL else KNOWN_TAGS))
-    payload = settings | {"text": text}
+    payload = _payload(text, settings)
 
     started = time.perf_counter()
     try:
-        response = requests.post(
+        # The shared session: a live reply must not wait for a new TLS connection.
+        response = sarvam._session.post(
             f"{sarvam.API}/text-to-speech",
             headers={"api-subscription-key": sarvam.api_key()},
             json=payload,
-            timeout=TIMEOUT,
+            timeout=timeout,
         )
     except requests.RequestException as e:
         raise sarvam.SarvamError(f"/text-to-speech: {type(e).__name__}") from None
@@ -197,13 +226,48 @@ def spoken_form(text: str, language: str) -> str:
     return text.replace("Kavalis", "कवालिस") if language == "hi-IN" else text
 
 
+def live_mode() -> str:
+    """KAVALIS_LIVE_VOICE: one of LIVE_MODES, or empty for Bulbul v3, also for anything else."""
+    mode = (setting("LIVE_VOICE") or "").strip().lower()
+    return mode if mode in LIVE_MODES else ""
+
+
+def _cached(text: str, language: str, tone: str, expressive: bool) -> tuple[str, str]:
+    """(base64 audio, mime) from the cache, else from Sarvam.
+
+    Named by everything that is sent (model, speaker, language, text and on Flash pace, pitch and
+    loudness), so no setup is ever given another's clip.
+    """
+    path = CACHE_DIR / f"{_keyed(_payload(text, _settings(language, tone, expressive)))}.voice"
+    if path.is_file():
+        audio = path.read_bytes()
+    else:
+        timeout = EXPRESSIVE_TIMEOUT if expressive else FLASH_TIMEOUT
+        audio = speak(text, language, tone, expressive, timeout=timeout).audio
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_bytes(audio)
+        os.replace(tmp, path)
+    return base64.b64encode(audio).decode("ascii"), _mime(audio)
+
+
 def say(text: str, language: str, *, fixed: bool = False, tone: str = "warm") -> tuple[str, str]:
     """A line of the call, spoken: (base64 audio, mime type). Every spoken line goes through here.
 
-    fixed marks a scripted line (greeting, repeat, goodbye, hang-up warning) and tone is one of
-    TONES. Bulbul v3 takes neither yet.
+    fixed marks a scripted line (greeting, repeat, goodbye, hang-up warning, shield advice) and
+    tone is one of TONES. Bulbul v3 takes neither.
     """
-    return sarvam.tts(spoken_form(text, language), language, CACHE_DIR), "audio/wav"
+    text = spoken_form(text, language)
+    mode = live_mode()
+    if not mode:
+        return sarvam.tts(text, language, CACHE_DIR), "audio/wav"
+    if mode == "expressive" and fixed:
+        try:
+            return _cached(text, language, tone, expressive=True)
+        except Exception as e:  # whatever went wrong, the caller still has to hear the line
+            # Only the type: a message could name the model.
+            log.warning("Latest TTS model failed (%s), using Bulbul v4 Flash", type(e).__name__)
+    return _cached(text, language, tone, expressive=False)
 
 
 def briefing_lines(summary: dict, short: bool = False) -> list[tuple[str, str]]:
