@@ -52,8 +52,8 @@
 
   /* ---------- product rail ---------- */
 
-  // What the caller page reports, and the product that event proves was used. Replies are Bulbul v3
-  // (server/sarvam.py). The latest model is credited only when audio it made plays: see below.
+  // What the caller page reports, and the product that event proves was used. Replies are Bulbul, v3 or
+  // v4 Flash by KAVALIS_LIVE_VOICE. The latest model is credited only when audio it made plays: see below.
   const PRODUCT_FOR = {
     upload: 'saaras', reply: 'llm', playback: 'bulbul', live_risk: 'prism', owner_relayed: 'translate',
   };

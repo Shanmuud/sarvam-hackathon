@@ -51,7 +51,7 @@ def test_the_rail_names_each_product_between_the_phones(page, base_url):
     pills = page.locator(".rail [data-product]")
 
     expect(pills).to_have_count(6)
-    for name in ("Saaras", "Sarvam-105B", "Bulbul v3", "Sarvam's latest TTS model", "Prism", "Translate"):
+    for name in ("Saaras", "Sarvam-105B", "Bulbul", "Sarvam's latest TTS model", "Prism", "Translate"):
         expect(page.locator(".rail .products")).to_contain_text(name)
     for product in PRODUCTS:
         expect(lit(page, product)).to_have_attribute("data-lit", "false")
@@ -74,7 +74,7 @@ def test_pills_light_as_a_live_call_uses_each_product(page, base_url):
     page.request.post(f"{base_url}/api/calls/{call_id}/owner_message", data={"text": "Call back later"})
 
     expect(lit(page, "translate")).to_have_attribute("data-lit", "true", timeout=30_000)
-    # Live replies are Bulbul v3, so a whole call never credits the latest model.
+    # Live replies are Bulbul, so a whole call never credits the latest model.
     expect(lit(page, "tts")).to_have_attribute("data-lit", "false")
 
     page.click("#restart")
