@@ -41,16 +41,66 @@ Set these as environment variables. Each `HAANJI_*` name also has a `KAVALIS_*` 
 
 | Variable | Default | Effect |
 |---|---|---|
-| `HAANJI_OWNER_TOKEN` | unset (open) | Every `/api/*` route needs the header `X-Owner-Token`, except the ones a caller uses: `POST /api/calls`, `POST /api/calls/{id}/turn`, `POST /api/calls/{id}/end`, `POST /api/shield/voice-note` and `/api/demo/*`. `/api/events` also accepts `?token=`. |
+| `HAANJI_OWNER_TOKEN` | unset (open) | Every `/api/*` route needs the header `X-Owner-Token`, except the ones a caller uses: `POST /api/calls`, `POST /api/calls/{id}/turn`, `POST /api/calls/{id}/end`, `POST /api/shield/voice-note`, `/api/demo/*`, and Twilio's `/api/telephony/*` (which check Twilio's signature instead). `/api/events` also accepts `?token=`. It also turns on [real phone calls](#real-phone-calls). |
 | `HAANJI_ALLOWED_ORIGINS` | unset (same origin only) | Comma-separated origins allowed to call the API from a browser (CORS). Their requests carry no session cookie, so they cannot continue a call they start. |
 | `HAANJI_MAX_CALLS_PER_IP_HOUR` | `10` | New calls one visitor (session and address) may start per hour, then `429`. |
 | `KAVALIS_MAX_CALLS_PER_NETWORK_HOUR` | the daily cap (off) | New calls per hour from one address, whatever the cookie, then `429`. Without it, a client that throws its cookie away is held only by the daily cap. |
 | `HAANJI_MAX_CALLS_PER_DAY` | `150` | New calls in any 24 hours, from everyone, then `429`. |
 | `KAVALIS_TRUST_PROXY` | unset | `1` takes the visitor's address from `X-Forwarded-For` (the right-most entry that is not a private or Cloudflare address) and believes `X-Forwarded-Proto`. Set it only behind a proxy. |
 
-With a token set, open the dashboard once as `/dashboard/?token=…`; it keeps the token on that device.
+With a token set, open `/dashboard/?token=<token>` once in each browser: the dashboard keeps it and sends it from then on. Without it the dashboard stays locked.
 
 Behind a reverse proxy, set `KAVALIS_TRUST_PROXY=1` and run uvicorn with `--no-proxy-headers`, so the caps see the real caller.
+
+## Real phone calls
+
+Kavalis can answer a real Twilio number. Twilio posts to three webhooks, and each caller turn goes through the same speech-to-text, Prism, chat and voice pipeline as a web call. Silence asks the caller to repeat, a call gets 4 caller turns (12 counting silent ones), and phone calls count against the daily cap.
+
+### Settings
+
+| Variable | Needed | What it does |
+|---|---|---|
+| `TWILIO_AUTH_TOKEN` | yes | Every webhook must carry Twilio's `X-Twilio-Signature` made with it, else `403`. Also downloads recordings. Read from the environment, else `.env`. |
+| `TWILIO_ACCOUNT_SID` | yes | With the token, the login for downloading recordings. Read from the environment, else `.env`. |
+| `KAVALIS_OWNER_TOKEN` | yes | Without it telephony answers `503`. It is the only way to see phone calls. Environment only. |
+| `KAVALIS_PUBLIC_BASE_URL` | behind a tunnel | The address Twilio calls, such as `https://calls.example.com`. It is what the signature is checked against and what audio links start with. Without it, a proxy named by `KAVALIS_TRUST_PROXY=1` is believed, else the request's own address. |
+| `KAVALIS_TELEPHONY_INSECURE` | never in public | `1` accepts **unsigned** requests when `TWILIO_AUTH_TOKEN` is unset, for local testing with `curl`. Anyone who finds the address can then spend your Sarvam credits. |
+
+### Twilio console
+
+1. Phone Numbers, Manage, Active numbers, then your number. Under Voice configuration set **A call comes in** to Webhook, `https://<host>/api/telephony/twilio/incoming`, `HTTP POST`.
+2. Set **Call status changes** to `https://<host>/api/telephony/twilio/status`, `HTTP POST`. Without it a call stays `live` if the caller hangs up while Kavalis is speaking.
+3. On a trial account, add the phone you will ring from under Verified Caller IDs: trial accounts only deal with verified numbers. The caller first hears Twilio's trial message (press a key if it asks), then Kavalis. Calling a number in another country is charged by your own carrier as an international call.
+
+### Test from your own machine
+
+```powershell
+cloudflared tunnel --url http://localhost:8000        # in its own terminal; prints an https address
+
+# .env already holds SARVAM_API_KEY; add TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN to it
+$env:KAVALIS_OWNER_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
+$env:KAVALIS_PUBLIC_BASE_URL = "https://<printed-name>.trycloudflare.com"
+uvicorn server.app:app --timeout-graceful-shutdown 2
+```
+
+Put the printed address into both console fields (it changes each time `cloudflared` starts), then ring the number.
+
+### Who sees phone calls
+
+Callers are real people, so their words are personal data. Phone calls are filed apart from every browser's calls and appear on `/api/calls`, `/api/events` and the owner actions only when the request carries the owner token (`X-Owner-Token`, or `?token=` on `/api/events`). Only the last 4 digits of the caller's number are kept. Like other calls they are dropped a day after the latest one. Twilio keeps its own recordings; delete them in its console.
+
+To watch the call, open the dashboard with the token once (same PowerShell), or read the calls with `curl`:
+
+```powershell
+Start-Process "http://127.0.0.1:8000/dashboard/?token=$env:KAVALIS_OWNER_TOKEN"
+curl.exe -H "X-Owner-Token: $env:KAVALIS_OWNER_TOKEN" http://127.0.0.1:8000/api/calls
+```
+
+On a public deployment, setting `KAVALIS_OWNER_TOKEN` also locks `/dashboard` and the demo's dashboard for every visitor who does not have the token.
+
+## Install as a phone app
+
+Open the site over HTTPS on a phone, then use **Add to Home screen** (Android Chrome) or Share, **Add to Home Screen** (iPhone Safari). It opens full screen on the dashboard. The service worker stores one offline page and nothing else: no transcripts, no audio. `python scripts/make_icons.py` redraws the PNG icons from `assets/icon.svg`.
 
 ## Deploy
 
@@ -177,6 +227,8 @@ Scams also arrive as forwarded WhatsApp voice notes. At <http://127.0.0.1:8000/s
 | `GET /api/calls/{id}` | none | `call` |
 | `POST /api/calls/{id}/briefing` | JSON `{language: "hi-IN" \| "te-IN" \| "ta-IN"}` | `{text, audio_b64, mime, language}` |
 | `GET /api/demo/tts-compare?sample=` | `hinglish`, `hindi` or `telugu` | `{sample_text, a, b}`, with `a` and `b` = `{label, audio_b64, mime, ms}` |
+| `POST /api/telephony/twilio/incoming`, `/turn?call_id=`, `/status` | Twilio's signed form posts | TwiML |
+| `GET /api/telephony/audio/{token}` | none | a reply's audio, for 10 minutes |
 
 ```
 call = {
@@ -190,6 +242,7 @@ call = {
   ended_by: "owner" | "caller" | null,   // null while live, and when the agent said goodbye
   hangup_requested: bool,
   briefings?: {<language>: {text, audio, mime, voice}}   // once a briefing has been made
+  source?: "phone", caller_last4?: string, call_sid?: string   // phone calls only
 }
 ```
 
