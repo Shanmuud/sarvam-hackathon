@@ -166,3 +166,76 @@ def test_the_pair_appears_on_the_live_card_once_the_caller_hears_it(page, serve)
     expect(relay.locator(".typed")).to_have_text(["Call back in 1 hour"])
     expect(relay.locator(".heard")).to_have_text(["ఒక గంట తర్వాత కాల్ చేయండి."])
     expect(relay.locator(".lang-chip")).to_have_text("Telugu")
+
+# ---------- the scam-stage ladder ----------
+
+def lit(card):
+    return card.locator(".ladder li[data-lit='true'] .stage")
+
+
+def with_risk(call: dict, reason: str, scam: float = 0.9, **signals) -> dict:
+    call["live_risk"] = {"genuine": 1 - scam, "spam": 0.0, "scam": scam, "reason": reason}
+    if signals:
+        call["live_risk"]["signals"] = signals
+    return call
+
+
+ASK = "Ask (OTP / money / app)"
+
+
+def test_the_ladder_lights_from_the_flags_and_keeps_what_it_has_seen(page, serve):
+    backend, base_url = serve()
+    call = with_risk(make_call(status="live", verdict=None), "asked for OTP, PIN or password")
+    backend.put(call)
+    open_dashboard(page, base_url)
+    card = page.locator("#live .live-card")
+
+    expect(card.locator(".ladder .stage")).to_have_text(["Contact", "Pretext", "Pressure", ASK, "Hang-up"])
+    expect(lit(card)).to_have_text(["Contact", "Pretext", ASK])
+    ask = card.locator(".ladder li[data-stage='ask']")
+    expect(ask).to_contain_text("OTP or PIN")
+    expect(ask).to_contain_text("seen")
+    expect(card.locator(".ladder li[data-stage='pressure']")).to_contain_text("not seen")
+
+    backend.push(with_risk(call, "threatens or rushes"))
+
+    expect(lit(card)).to_have_text(["Contact", "Pretext", "Pressure", ASK])
+
+
+def test_a_quiet_call_has_only_contact_lit(page, serve):
+    backend, base_url = serve()
+    backend.put(with_risk(make_call(status="live", verdict=None), "no warning signs", scam=0.05))
+    open_dashboard(page, base_url)
+
+    expect(lit(page.locator("#live .live-card"))).to_have_text(["Contact"])
+
+
+def test_signals_light_stages_and_junk_is_ignored(page, serve):
+    backend, base_url = serve()
+    backend.put(with_risk(make_call(status="live", verdict=None), "", scam=0.1,
+                          pressure={"choice": "yes"}, ask={"choice": "no"}, pretext="junk", other=None))
+    open_dashboard(page, base_url)
+
+    expect(lit(page.locator("#live .live-card"))).to_have_text(["Contact", "Pressure"])
+
+
+def test_a_finished_scam_shows_how_far_it_went(page, serve):
+    backend, base_url = serve()
+    backend.put(with_risk(make_call(ended_by="owner"), "asked for OTP, PIN or password"))
+    open_dashboard(page, base_url)
+
+    item = open_history(page)
+
+    expect(lit(item)).to_have_text(["Contact", "Pretext", ASK, "Hang-up"])
+    expect(item.locator(".ladder li[data-stage='hangup']")).to_contain_text("you ended it")
+
+
+def test_a_call_with_no_scam_signals_has_no_ladder_once_it_ends(page, serve):
+    backend, base_url = serve()
+    backend.put(with_risk(make_call(verdict="genuine"), "delivery OTP: check the shop and item", scam=0.45))
+    open_dashboard(page, base_url)
+
+    ladder = open_history(page).locator(".ladder")
+
+    expect(ladder).to_have_count(1)
+    expect(ladder).to_be_hidden()

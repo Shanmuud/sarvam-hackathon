@@ -18,17 +18,17 @@ function createMock() {
   const beats = [
     { t: 2.5, role: 'agent', text: 'Haan ji, kaun bol raha hai?' },
     {
-      t: 8, role: 'caller', risk: [0.35, 'unverified courier claim'],
+      t: 8, role: 'caller', risk: [0.35, 'unverified official claim'],
       text: 'Hello andi, nenu BlueDart courier nunchi Ramesh. Mee parcel customs lo aagipoyindi.',
     },
     { t: 9.5, role: 'agent', text: 'Namaskaram andi. Parcel evari peru meeda undi? Tracking number cheppandi.' },
     {
-      t: 18, role: 'caller', risk: [0.92, 'asked for OTP'],
+      t: 18, role: 'caller', risk: [0.92, 'asked for OTP, PIN or password'],
       text: 'Release cheyyadaniki mee phone ki OTP vachindi, adi cheppandi sir.',
     },
     { t: 20, role: 'agent', text: 'Kshaminchandi, OTP evariki cheppamu. Mee office landline number ivvandi.' },
-    { t: RELAY_AT, role: 'agent', text: '', risk: [0.95, 'asked for OTP'] },
-    { t: 35, role: 'caller', risk: [0.97, 'threatens police action'], text: 'Sir, lekapothe parcel police ki velthundi!' },
+    { t: RELAY_AT, role: 'agent', text: '', risk: [0.95, 'asked for OTP, PIN or password'] },
+    { t: 35, role: 'caller', risk: [0.97, 'threatens or rushes'], text: 'Sir, lekapothe parcel police ki velthundi!' },
     { t: ENDS_AT, role: 'agent', text: 'Sare andi, mee message owner ki cheptanu. Namaskaram.' },
   ];
   const WARNING = 'Malli call cheyakandi. Bank kaani police kaani phone lo OTP adagaru. Mosam phiryadu kosam mee matalu note chesamu.';

@@ -490,6 +490,18 @@ a.btn { display: flex; align-items: center; justify-content: center; color: var(
 .heard { font-size: var(--text-l); font-weight: 600; }
 .lang-chip { padding: 0 var(--space-2); border: 1px solid var(--brand); border-radius: var(--radius-pill); color: var(--brand-text); }
 
+/* ---------- scam stages ---------- */
+
+.ladder { margin-bottom: var(--space-3); }
+.ladder .panel-title { margin-top: var(--space-3); }
+.ladder ol { margin: 0; padding: 0; list-style: none; }
+.ladder li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-0) var(--space-2); padding: var(--space-1) 0; color: var(--muted); font-size: var(--text-m); }
+.rung { flex: none; width: 1.25rem; text-align: center; }
+/* A filled dot and bold words, so colour is never the only signal. */
+.ladder li[data-lit="true"] { color: var(--ink); font-weight: 700; }
+.ladder li[data-lit="true"]:is([data-stage="pretext"], [data-stage="pressure"], [data-stage="ask"]) { color: var(--scam); }
+.stage-detail:not(:empty)::before { content: "· "; content: "· " / ""; }
+
 /* ---------- history ---------- */
 
 .history { container-type: inline-size; }

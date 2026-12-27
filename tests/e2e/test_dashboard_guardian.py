@@ -258,7 +258,7 @@ def test_mock_mode_replays_the_story_and_reaches_the_evidence_card(page, serve):
         "Namaskaram andi. Parcel evari peru meeda undi? Tracking number cheppandi.",
     ])
     expect(live.locator(".risk")).to_contain_text("35%")
-    expect(live.locator(".risk-reason")).to_have_text("Unverified courier claim")
+    expect(live.locator(".risk-reason")).to_have_text("Unverified official claim")
     expect(alert).to_be_hidden()
 
     page.clock.run_for(10_000)
@@ -273,6 +273,7 @@ def test_mock_mode_replays_the_story_and_reaches_the_evidence_card(page, serve):
     page.clock.run_for(15_000)
     card = page.locator("#fresh .summary-card")
     expect(card.locator(".card-top .verdict")).to_have_text("Scam")
+    expect(card.locator(".ladder li[data-lit='true']")).to_have_count(5)  # the whole story, stage by stage
     expect(card.locator(".facts")).to_contain_text("Claims to be BlueDart courier 'Ramesh'")
     expect(card.locator(".facts")).to_contain_text("Asked for an OTP to release a parcel")
     expect(card.locator(".bubble p").nth(-2)).to_have_text("Sir, lekapothe parcel police ki velthundi!")
