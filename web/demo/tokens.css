@@ -1,8 +1,12 @@
-/* Design tokens shared by the landing page and the demo. */
+/* The one Kavalis token set: every page links this file (offline.html keeps a copy, as it stands alone).
+   Dark by default, for the landing page, the caller, the demo and the shield. The family dashboard
+   is the light page: dashboard.css maps its own names onto the light tokens below. */
 :root {
   color-scheme: dark;
 
+  /* ---------- colour: dark surfaces ---------- */
   --bg: #07151a;
+  --bg-raised: #0b1f24;
   --surface: #0f262d;
   --ink: #f3f7f6;
   --muted: #a9c2c2;
@@ -12,46 +16,106 @@
   --tint: rgb(255 255 255 / 6%);
   --tint-hover: rgb(255 255 255 / 10%);
 
+  /* ---------- colour: brand ---------- */
   --saffron: #ff9d3b;
   --saffron-hover: #ffb266;
+  --saffron-soft: #ffc58f;
   --saffron-wash: rgb(255 157 59 / 8%);
   --saffron-glow: rgb(255 157 59 / 18%);
   --on-saffron: #1d1003;
   --teal: #5eead4;
+  --teal-mid: #0d9488;
   --teal-deep: #0f766e;
+  --teal-night: #0b3b37;
   --teal-glow: rgb(13 148 136 / 24%);
+  --teal-ring: rgb(13 148 136 / 14%);
+  --teal-ring-faint: rgb(13 148 136 / 5%);
 
-  --genuine: #15803d;
-  --spam: #b45309;
+  /* ---------- colour: call controls ---------- */
+  --call-green: #1fbf5b;
+  --call-green-deep: #146c4a;
+  --call-green-glow: rgb(31 191 91 / 60%);
+  --call-red: #e8453c;
+  --avatar-mid: #e2573f;
+  --avatar-end: #8d2f63;
+  --avatar-glow: rgb(226 87 63 / 40%);
+
+  /* ---------- colour: verdicts. White text on each is at least 5.9:1. Always shown with an icon and a word. ---------- */
+  --genuine: #146c34;
+  --genuine-soft: #e7f6ec;
+  --spam: #a34a07;
+  --spam-soft: #fdf1dc;
+  --spam-bar: #d97706;
   --scam: #c81e1e;
+  --scam-soft: #fdeaea;
+  --scam-glow: rgb(200 30 30 / 18%);
+  --scam-shadow: rgb(200 30 30 / 35%);
   --switch-off: #5d7377;
   --switch-on: #d97706;
 
-  /* The white example card and the phone bezels. */
+  /* ---------- colour: light surfaces (the dashboard, and the white cards on dark pages) ---------- */
+  --paper: #eef3f2;
   --card: #fff;
   --card-ink: #10201e;
   --card-muted: #4b5d5a;
+  --card-line: #dde7e5;
+  --card-track: #e8eeed;
   --bubble-caller: #eef1f4;
   --bubble-agent: #d9f2ee;
   --bezel-ink: #02080a;
-  --shadow: rgb(0 0 0 / 48%);
 
-  --space-1: 0.5rem;
-  --space-2: 0.75rem;
-  --space-3: 1rem;
-  --space-4: 1.5rem;
-  --space-5: 2rem;
-  --space-6: 3.5rem;
+  /* ---------- status dots, on the dark top bar ---------- */
+  --dot-idle: #94a3b8;
+  --dot-ready: #4ade80;
+  --dot-live: #f87171;
+  --dot-offline: #fbbf24;
 
+  /* ---------- spacing: a 4px grid ---------- */
+  --space-0: 0.125rem;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+
+  /* ---------- type: rem, so text follows the reader's font size ---------- */
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Nirmala UI", "Noto Sans Devanagari",
+    "Noto Sans Telugu", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Bengali", sans-serif;
   --text-xs: 0.75rem;
   --text-s: 0.875rem;
   --text-m: 1rem;
-  --text-card: 1.0625rem;
-  --text-l: 1.25rem;
-  --text-xl: 1.75rem;
+  --text-l: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.375rem;
+  --text-3xl: 1.75rem;
+  --text-4xl: 2.5rem;
   --text-hero: clamp(2.25rem, 1.4rem + 3.8vw, 4.25rem);
+  --leading-tight: 1.2;
+  --leading-snug: 1.45;
+  --leading: 1.5;
+  --tracking-caps: 0.08em;
 
-  --radius: 1.25rem;
-  --pill: 99rem;
+  /* ---------- shape ---------- */
+  /* In px: corners keep their shape when the reader makes text bigger. */
+  --radius-xs: 4px;
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 16px;
+  --radius: 20px;
+  --radius-xl: 40px;
+  --radius-pill: 999px;
+
+  --shadow-s: 0 1px 2px rgb(16 32 30 / 6%), 0 8px 24px rgb(16 32 30 / 7%);
+  --shadow-l: 0 1.5rem 3.5rem rgb(0 0 0 / 48%);
+
+  /* ---------- sizes ---------- */
   --touch: 3rem; /* 48px: the larger of the two platform minimums. */
+  --logo: 2.5rem;
+  --focus-ring: 3px solid var(--teal);
+  --motion: 0.15s ease;
 }
