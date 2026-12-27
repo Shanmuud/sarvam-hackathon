@@ -12,7 +12,7 @@ log = logging.getLogger("kavalis")
 # For Sarvam requests that can run side by side. A job here must not wait on another job here.
 POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix="kavalis")
 
-GREETING = "Haan ji, main Kavalis AI assistant bol rahi hoon. Kaun bol raha hai?"
+GREETING = "Haan ji, main assistant bol rahi hoon. Kaun bol raha hai?"
 DEFAULT_LANGUAGE = "hi-IN"
 MAX_CALLER_TURNS = 4
 VERDICTS = ("genuine", "spam", "scam")

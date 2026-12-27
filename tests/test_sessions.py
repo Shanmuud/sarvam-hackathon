@@ -230,10 +230,9 @@ def test_healthz_answers_without_a_token_or_a_key(make_app, monkeypatch):
 # --- The voice-note shield is for judges too ---------------------------------
 
 def test_with_a_token_set_the_voice_note_is_public_and_the_call_list_is_not(make_app):
-    app = make_app(HAANJI_OWNER_TOKEN="s3cret")
-    app.add_api_route("/api/shield/voice-note", lambda: {"ok": True}, methods=["POST"])
-    client = TestClient(app)
-    assert client.post("/api/shield/voice-note").status_code == 200
+    client = TestClient(make_app(HAANJI_OWNER_TOKEN="s3cret"))
+    # 422 (no audio sent) comes from the route itself, so the token gate let the request through.
+    assert client.post("/api/shield/voice-note").status_code == 422
     assert client.get("/api/calls").status_code == 401
 
 

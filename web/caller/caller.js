@@ -45,7 +45,12 @@
 
   async function api(path, options = {}) {
     const response = await request(path, { method: 'POST', ...options });
-    if (!response.ok) throw new Error(`${path} returned ${response.status}`);
+    if (!response.ok) {
+      const error = new Error(`${path} returned ${response.status}`);
+      // A cap says in plain words what the visitor can do. Other bodies may repeat what Sarvam said.
+      if (response.status === 429) error.limit = await response.json().then((body) => body.detail, () => '');
+      throw error;
+    }
     return response.json();
   }
 
@@ -287,7 +292,7 @@
       await speak(current, data);
     } catch (error) {
       console.warn('Could not start the call:', error.message);
-      if (call === current) endCall('Could not reach Kavalis. Please try again.');
+      if (call === current) endCall(error.limit || 'Could not reach Kavalis. Please try again.');
     }
   }
 
