@@ -58,10 +58,13 @@ TONES = {
     "brisk": (1.2, 0.0, 0.9),
 }
 
-# One woman per language, whatever the tone. Sarvam's docs list Ritu and Kavitha as female:
+# One woman per language, whatever the tone. Sarvam's docs list the Bulbul v3 voices ritu and
+# kavitha as female:
 # https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/how-to/change-the-speaker-voice
-# The same page says any v4 persona speaks any language_code, which is how Ritu, whom it also
-# recommends for Tamil, covers the languages with no listed woman of their own.
+# and map those two names to these v4 personas ("Mapping v3 speakers to v4 personas"):
+# https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/best-practices
+# The first page also says any v4 persona speaks any language_code, so Ritu covers Tamil, English
+# and the rest. Its Tamil recommendation of ritu is for v3.
 DEFAULT_SPEAKER = "ritu_hi_customer_warm"
 SPEAKERS = {"hi-IN": DEFAULT_SPEAKER, "te-IN": "kavitha_te_conversation",
             "ta-IN": DEFAULT_SPEAKER, "en-IN": DEFAULT_SPEAKER}

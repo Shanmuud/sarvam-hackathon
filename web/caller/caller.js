@@ -599,7 +599,7 @@
 
   // One story, shared with the dashboard's mock so /demo/?mock=1 plays in step.
   // Every time is in ms after the page loaded (after the call was placed, when calling again).
-  const MOCK_GREETING = { at: 2500, pressAt: 6000, reply_text: 'Haan ji, kaun bol raha hai?' };
+  const MOCK_GREETING = { at: 2500, pressAt: 6000, reply_text: 'Haan ji, main assistant bol rahi hoon. Kaun bol raha hai?' };
   const MOCK_TURNS = [
     {
       at: 8000, replyAt: 9500, pressAt: 16000, scam: 0.35, reason: 'unverified courier claim',

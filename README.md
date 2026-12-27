@@ -105,9 +105,9 @@ In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `p
 |---|---|---|
 | unset or anything else | Bulbul v3 | Bulbul v3 |
 | `flash` | Bulbul v4 Flash | Bulbul v4 Flash |
-| `expressive` | Sarvam's latest TTS model, Flash if it fails or takes over 10 s | Bulbul v4 Flash |
+| `expressive` | Sarvam's latest TTS model, Flash if it fails or is too slow | Bulbul v4 Flash |
 
-With `flash` or `expressive` each language has one woman's voice, whatever the tone: `kavitha_te_conversation` for Telugu and `ritu_hi_customer_warm` for Hindi, Tamil, English and the other languages. Sarvam's docs [list Ritu and Kavitha as female](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/how-to/change-the-speaker-voice). Clips are cached by everything sent (model, speaker, language, text, pace, pitch, loudness), so changing the setting never replays another voice's clip.
+With `flash` or `expressive` each language has one woman's voice, whatever the tone: `kavitha_te_conversation` for Telugu and `ritu_hi_customer_warm` for Hindi, Tamil, English and the other languages. Sarvam's docs [list the voices Ritu and Kavitha as female](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/how-to/change-the-speaker-voice) (as Bulbul v3 speakers) and [map both names to these v4 personas](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/best-practices). Clips are cached by everything sent (model, speaker, language, text, pace, pitch, loudness), so changing the setting never replays another voice's clip.
 
 `server/voice.py` also has tones, chosen from a call's live risk. On Flash they change only pace, pitch and loudness:
 

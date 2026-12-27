@@ -252,7 +252,7 @@ def test_mock_mode_replays_the_story_and_reaches_the_evidence_card(page, serve):
 
     page.clock.run_for(12_000)
     expect(live.locator(".bubble p")).to_have_text([
-        "Haan ji, kaun bol raha hai?",
+        "Haan ji, main assistant bol rahi hoon. Kaun bol raha hai?",
         "Hello andi, nenu BlueDart courier nunchi Ramesh. Mee parcel customs lo aagipoyindi.",
         "Namaskaram andi. Parcel evari peru meeda undi? Tracking number cheppandi.",
     ])

@@ -21,7 +21,7 @@ CALLER_3 = "Sir, lekapothe parcel police ki velthundi!"
 OWNER = "Maaku aasakti ledu, dayachesi malli call cheyakandi."
 # (who, text, second after the page loads by which it must be on screen)
 STORY = [
-    ("agent", "Haan ji, kaun bol raha hai?", 2.5),
+    ("agent", "Haan ji, main assistant bol rahi hoon. Kaun bol raha hai?", 2.5),
     ("caller", CALLER_1, 8),
     ("agent", "Namaskaram andi. Parcel evari peru meeda undi? Tracking number cheppandi.", 9.5),
     ("caller", CALLER_2, 18),

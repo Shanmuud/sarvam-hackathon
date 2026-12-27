@@ -16,7 +16,7 @@ function createMock() {
   const ENDS_AT = 37;
   const SUMMARY_AT = 39;
   const beats = [
-    { t: 2.5, role: 'agent', text: 'Haan ji, kaun bol raha hai?' },
+    { t: 2.5, role: 'agent', text: 'Haan ji, main assistant bol rahi hoon. Kaun bol raha hai?' },
     {
       t: 8, role: 'caller', risk: [0.35, 'unverified courier claim'],
       text: 'Hello andi, nenu BlueDart courier nunchi Ramesh. Mee parcel customs lo aagipoyindi.',
