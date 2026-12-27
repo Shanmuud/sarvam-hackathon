@@ -10,7 +10,7 @@ if os.environ.get("E2E") != "1":
     pytest.skip("browser test: set E2E=1 to run it", allow_module_level=True)
 
 from tests.e2e.test_dashboard_guardian import (  # noqa: E402,F401
-    browser, expect, height_of, make_call, open_dashboard, open_history, page, serve,
+    EVERYTHING, browser, expect, height_of, make_call, open_dashboard, open_history, page, serve,
 )
 
 # ---------- Suniye first ----------
@@ -239,3 +239,61 @@ def test_a_call_with_no_scam_signals_has_no_ladder_once_it_ends(page, serve):
 
     expect(ladder).to_have_count(1)
     expect(ladder).to_be_hidden()
+
+# ---------- Voice Lab ----------
+
+VOICES = (*EVERYTHING, "voicelab")
+
+
+def test_voice_lab_plays_the_same_line_in_two_voices(page, serve):
+    backend, base_url = serve(features=VOICES)
+    open_dashboard(page, base_url)
+    lab = page.locator("#voicelab")
+
+    expect(lab).to_be_visible()
+    expect(lab.locator("#voicelab-text")).to_have_text("Aapka parcel aa gaya hai.")
+    expect(lab.get_by_role("button")).to_have_text(["▶ A · Bulbul v4 Flash", "▶ B · Sarvam's latest TTS model"])
+    assert "ms" not in lab.inner_text().split()  # no timings
+    assert "987" not in lab.inner_text()
+    for button in lab.get_by_role("button").all():
+        assert height_of(button) >= 48
+
+    b = lab.get_by_role("button").nth(1)
+    b.click()
+
+    expect(b).to_have_attribute("aria-pressed", "true")
+
+
+@pytest.mark.parametrize("status", [503, 502])
+def test_voice_lab_stays_hidden_when_there_is_nothing_to_compare(page, serve, status):
+    backend, base_url = serve(features=VOICES)
+    backend.failing["voicelab"] = status
+
+    with page.expect_response("**/api/demo/tts-compare*"):
+        open_dashboard(page, base_url)
+
+    expect(page.locator("#voicelab")).to_have_count(1)
+    expect(page.locator("#voicelab")).to_be_hidden()
+
+
+def test_voice_lab_is_not_asked_for_where_the_server_lacks_it(page, serve):
+    backend, base_url = serve()
+    open_dashboard(page, base_url)
+
+    expect(page.locator("#voicelab")).to_be_hidden()
+    assert not [r for r in backend.requests if r["path"].endswith("tts-compare")]
+
+
+def test_voice_lab_is_left_out_when_the_dashboard_is_inside_another_page(page, serve):
+    # The demo page shows the dashboard in a frame and has its own Compare voices panel.
+    backend, base_url = serve(features=VOICES)
+    page.route(f"{base_url}/frame", lambda route: route.fulfill(
+        content_type="text/html", body='<iframe src="/dashboard/" width="390" height="800"></iframe>'))
+
+    page.goto(f"{base_url}/frame")
+    inner = page.frame_locator("iframe")
+    expect(inner.locator("#status")).to_have_text("On duty")
+    page.wait_for_timeout(500)
+
+    expect(inner.locator("#voicelab")).to_be_hidden()
+    assert not [r for r in backend.requests if r["path"].endswith("tts-compare")]

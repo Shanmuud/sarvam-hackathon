@@ -168,6 +168,15 @@ def build_app(backend: Backend, data_dir, features) -> FastAPI:
             return {"text": f"Briefing in {body['language']}", "audio_b64": SILENCE,
                     "mime": "audio/wav", "language": body["language"]}
 
+    if "voicelab" in features:
+        @app.get("/api/demo/tts-compare")
+        def tts_compare(sample: str):
+            backend.check("voicelab")
+            side = {"audio_b64": SILENCE, "mime": "audio/wav", "ms": 987}
+            return {"sample_text": "Aapka parcel aa gaya hai.",
+                    "a": {"label": "Bulbul v4 Flash", **side},
+                    "b": {"label": "Sarvam's latest TTS model", **side}}
+
     app.mount("/", create_app(data_dir=data_dir))  # the real dashboard files
     return app
 

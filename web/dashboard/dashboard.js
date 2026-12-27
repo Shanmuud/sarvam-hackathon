@@ -1057,6 +1057,7 @@ const FEATURE_PATHS = {
   hangup: /\/hangup$/,
   retry: /\/summary\/retry$/,
   briefing: /\/briefing$/,
+  voicelab: /^\/api\/demo\/tts-compare$/,
 };
 
 // A missing feature puts a class on <body> that hides its controls.
@@ -1177,6 +1178,7 @@ async function start() {
   if (!MOCK) {
     await detectFeatures();
     watchEvents();
+    void loadVoiceLab(); // not awaited: the calls must not wait for it
   }
   await poll();
 }
