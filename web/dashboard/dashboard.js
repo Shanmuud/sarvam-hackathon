@@ -312,7 +312,6 @@ function summaryBody(call) {
     body.append(el('p', 'undelivered', `Not delivered before the call ended: ${text}`));
   }
 
-  body.append(actionRow(call));
   return body;
 }
 
@@ -632,7 +631,9 @@ function liveCard(call) {
   transcript.el.setAttribute('aria-live', 'polite');
   const turn = el('p', 'turn');
   const takeover = createTakeover(call.call_id, upsert);
-  card.append(head, title, wave, meter.el, hangup.el, transcript.el, turn, takeover.el);
+  const relay = createRelay();
+  const ladder = createLadder();
+  card.append(head, title, wave, meter.el, hangup.el, ladder.el, transcript.el, turn, takeover.el, relay.el);
   card.tabIndex = -1; // takes focus from the banner when there is no hang up button
 
   function tick() {
@@ -650,6 +651,8 @@ function liveCard(call) {
     hangup.update(call.live_risk);
     transcript.update(call.transcript);
     takeover.update(call.pending_owner_messages);
+    relay.update(call);
+    ladder.update(call);
     tick();
   }
 
@@ -673,10 +676,13 @@ function freshCard(call) {
 
   const slot = summarySlot();
   const aftercare = createAftercare(call.call_id);
+  const actions = el('div'); // after "Suniye", which is the first thing to do
+  const ladder = createLadder();
+  const relay = createRelay();
   const details = el('details', 'details');
   const transcript = createTranscript();
   details.append(el('summary', '', 'Transcript'), transcript.el);
-  card.append(top, slot, aftercare.el, details);
+  card.append(top, slot, aftercare.el, actions, ladder.el, relay.el, details);
 
   let seen;
   function update(next) {
@@ -688,8 +694,11 @@ function freshCard(call) {
     if (seen !== signature(next)) {
       seen = signature(next);
       slot.replaceChildren(summaryBody(next));
+      actions.replaceChildren(actionRow(next));
     }
     aftercare.update(next, summaryState(next));
+    ladder.update(next);
+    relay.update(next);
     transcript.update(next.transcript);
   }
 
@@ -717,8 +726,12 @@ function historyItem(call) {
   panel.hidden = true;
   const slot = summarySlot();
   const aftercare = createAftercare(call.call_id);
+  const actions = el('div');
+  const ladder = createLadder();
+  const relay = createRelay();
   const transcript = createTranscript();
-  panel.append(slot, aftercare.el, el('h3', 'panel-title', 'Transcript'), transcript.el);
+  panel.append(slot, aftercare.el, actions, ladder.el, relay.el,
+    el('h3', 'panel-title', 'Transcript'), transcript.el);
   item.append(toggle, panel);
 
   toggle.addEventListener('click', () => {
@@ -737,8 +750,11 @@ function historyItem(call) {
     if (seen !== signature(next)) {
       seen = signature(next);
       slot.replaceChildren(summaryBody(next));
+      actions.replaceChildren(actionRow(next));
     }
     aftercare.update(next, summaryState(next));
+    ladder.update(next);
+    relay.update(next);
     transcript.update(next.transcript);
   }
 
@@ -1041,6 +1057,7 @@ const FEATURE_PATHS = {
   hangup: /\/hangup$/,
   retry: /\/summary\/retry$/,
   briefing: /\/briefing$/,
+  voicelab: /^\/api\/demo\/tts-compare$/,
 };
 
 // A missing feature puts a class on <body> that hides its controls.
@@ -1161,6 +1178,7 @@ async function start() {
   if (!MOCK) {
     await detectFeatures();
     watchEvents();
+    void loadVoiceLab(); // not awaited: the calls must not wait for it
   }
   await poll();
 }

@@ -5,7 +5,9 @@
 
 const BRIEFING_LANGUAGES = { 'hi-IN': 'हिन्दी', 'te-IN': 'తెలుగు', 'ta-IN': 'தமிழ்' };
 const BRIEFING_LANGUAGE_KEY = 'haanjiBriefingLanguage';
-const REPORT_SITE = 'https://sancharsaathi.gov.in/';
+// Official pages: the national cyber crime portal, and Chakshu on Sanchar Saathi (Department of Telecom).
+const CYBERCRIME_SITE = 'https://cybercrime.gov.in/';
+const CHAKSHU_SITE = 'https://sancharsaathi.gov.in/sfc/';
 const KEY_LINES = 5;
 
 /* ---------- "Listen for Amma / Papa" ---------- */
@@ -40,7 +42,8 @@ function createBriefing(callId) {
   telugu.lang = 'te';
   const both = el('strong');
   both.append(hindi, ' / ', telugu);
-  words.append(both, el('span', '', 'Listen for Amma / Papa'));
+  const what = el('span', '', 'Listen for Amma / Papa');
+  words.append(both, what);
   listen.append(icon, words);
 
   const status = el('p', 'briefing-status');
@@ -51,13 +54,15 @@ function createBriefing(callId) {
   audio.controls = true;
   audio.hidden = true;
   audio.setAttribute('aria-label', 'Spoken briefing');
-  box.append(picker, listen, status, spoken, audio);
+  // The button comes first: one tap is enough, and the language is already chosen.
+  box.append(listen, status, picker, spoken, audio);
 
   let busy = false;
   listen.addEventListener('click', async () => {
     if (busy) return;
     busy = true;
     listen.setAttribute('aria-disabled', 'true');
+    what.textContent = 'Listen for Amma / Papa';
     status.textContent = 'Getting it ready…';
     try {
       const language = radios.find((radio) => radio.checked).value;
@@ -78,6 +83,7 @@ function createBriefing(callId) {
         status.textContent = error.status === 409
           ? 'The summary is not ready yet. Try again in a moment.'
           : 'Could not get the briefing. Please try again.';
+        what.textContent = 'Try again';
       }
     } finally {
       busy = false;
@@ -127,6 +133,21 @@ function reportText(call) {
   ].join('\n');
 }
 
+function externalLink(className, text, href) {
+  const link = el('a', className, text);
+  link.href = href;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
+
+// One way to report, and one line on when it is the right one.
+function createChoice(main, when, ...others) {
+  const choice = el('div', 'choice');
+  choice.append(main, el('p', '', when), ...others);
+  return choice;
+}
+
 function createEvidence() {
   const box = el('section', 'evidence');
   box.setAttribute('aria-label', 'Report this scam');
@@ -139,18 +160,19 @@ function createEvidence() {
 
   const copy = el('button', 'btn', 'Copy');
   copy.type = 'button';
-  const call = el('a', 'btn btn-call', 'Call 1930 cyber helpline');
+  const call = el('a', 'btn btn-call', 'Money already sent? Call 1930 now');
   call.href = 'tel:1930';
-  const site = el('a', 'btn', 'Report on Sanchar Saathi (Chakshu)');
-  site.href = REPORT_SITE;
-  site.target = '_blank';
-  site.rel = 'noopener noreferrer';
-  const actions = el('div', 'evidence-actions');
-  actions.append(copy, call, site);
+  const money = createChoice(call, 'Use this if money has left an account. Every minute counts.',
+    externalLink('btn', 'Then file it on cybercrime.gov.in', CYBERCRIME_SITE));
+  const nothing = createChoice(
+    externalLink('btn', 'Nothing lost? Report the number on Chakshu', CHAKSHU_SITE),
+    'Use this for a suspicious call where no money was lost.',
+  );
 
   const status = el('p', 'evidence-status');
   status.setAttribute('role', 'status');
-  box.append(el('h3', 'panel-title', 'Report this scam'), report, actions, status);
+  box.append(el('h3', 'panel-title', 'Report this scam'), money, nothing,
+    el('h4', 'evidence-head', 'Details for your report'), report, copy, status);
 
   copy.addEventListener('click', async () => {
     try {

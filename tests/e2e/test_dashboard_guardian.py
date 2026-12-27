@@ -163,9 +163,19 @@ def build_app(backend: Backend, data_dir, features) -> FastAPI:
     if "briefing" in features:
         @app.post("/api/calls/{call_id}/briefing")
         def briefing(call_id: str, body: dict):
+            time.sleep(backend.delays.get("briefing", 0))
             backend.check("briefing")
             return {"text": f"Briefing in {body['language']}", "audio_b64": SILENCE,
                     "mime": "audio/wav", "language": body["language"]}
+
+    if "voicelab" in features:
+        @app.get("/api/demo/tts-compare")
+        def tts_compare(sample: str):
+            backend.check("voicelab")
+            side = {"audio_b64": SILENCE, "mime": "audio/wav", "ms": 987}
+            return {"sample_text": "Aapka parcel aa gaya hai.",
+                    "a": {"label": "Bulbul v4 Flash", **side},
+                    "b": {"label": "Sarvam's latest TTS model", **side}}
 
     app.mount("/", create_app(data_dir=data_dir))  # the real dashboard files
     return app
@@ -257,7 +267,7 @@ def test_mock_mode_replays_the_story_and_reaches_the_evidence_card(page, serve):
         "Namaskaram andi. Parcel evari peru meeda undi? Tracking number cheppandi.",
     ])
     expect(live.locator(".risk")).to_contain_text("35%")
-    expect(live.locator(".risk-reason")).to_have_text("Unverified courier claim")
+    expect(live.locator(".risk-reason")).to_have_text("Unverified official claim")
     expect(alert).to_be_hidden()
 
     page.clock.run_for(10_000)
@@ -272,6 +282,7 @@ def test_mock_mode_replays_the_story_and_reaches_the_evidence_card(page, serve):
     page.clock.run_for(15_000)
     card = page.locator("#fresh .summary-card")
     expect(card.locator(".card-top .verdict")).to_have_text("Scam")
+    expect(card.locator(".ladder li[data-lit='true']")).to_have_count(5)  # the whole story, stage by stage
     expect(card.locator(".facts")).to_contain_text("Claims to be BlueDart courier 'Ramesh'")
     expect(card.locator(".facts")).to_contain_text("Asked for an OTP to release a parcel")
     expect(card.locator(".bubble p").nth(-2)).to_have_text("Sir, lekapothe parcel police ki velthundi!")
@@ -282,9 +293,10 @@ def test_mock_mode_replays_the_story_and_reaches_the_evidence_card(page, serve):
     for part in ("Claims to be BlueDart courier 'Ramesh'", "Asked for an OTP to release a parcel",
                  "Verdict: Scam", "mee phone ki OTP vachindi", "26 Dec 2026"):
         expect(report).to_contain_text(part)
-    expect(evidence.get_by_role("link", name="Call 1930 cyber helpline")).to_have_attribute("href", "tel:1930")
-    expect(evidence.get_by_role("link", name="Report on Sanchar Saathi (Chakshu)")).to_have_attribute(
-        "href", "https://sancharsaathi.gov.in/")
+    expect(evidence.get_by_role("link", name="Money already sent? Call 1930 now")).to_have_attribute(
+        "href", "tel:1930")
+    expect(evidence.get_by_role("link", name="Nothing lost? Report the number on Chakshu")).to_have_attribute(
+        "href", "https://sancharsaathi.gov.in/sfc/")
 
     card.get_by_label("తెలుగు").check()
     card.locator(".listen").click()
