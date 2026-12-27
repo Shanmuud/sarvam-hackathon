@@ -103,3 +103,66 @@ def test_a_scam_offers_1930_or_chakshu_with_when_to_use_each(page, serve):
         if link.get_attribute("href").startswith("https:"):
             assert link.get_attribute("target") == "_blank"
             assert "noopener" in link.get_attribute("rel")
+
+# ---------- You typed → They heard ----------
+
+def said(role: str, text: str, **extra) -> dict:
+    return {"role": role, "text": text, "ts": "2026-12-26T09:30:10.000Z", **extra}
+
+
+def test_what_you_typed_is_shown_beside_what_the_caller_heard(page, serve):
+    backend, base_url = serve()
+    call = make_call()
+    call["transcript"] += [
+        said("owner", "Leave it with the guard"), said("owner", "Thank you"),
+        said("agent", "गार्ड के पास रख दीजिए। धन्यवाद।"),
+    ]
+    backend.put(call)
+    open_dashboard(page, base_url)
+
+    relay = open_history(page).locator(".relay")
+
+    expect(relay.locator(".typed")).to_have_text(["Leave it with the guard", "Thank you"])
+    expect(relay.locator(".heard")).to_have_text(["गार्ड के पास रख दीजिए। धन्यवाद।"])
+    expect(relay.locator(".heard")).to_have_attribute("lang", "hi")
+    expect(relay.locator(".lang-chip")).to_have_text("Hindi")
+    expect(relay).to_contain_text("You typed")
+    expect(relay).to_contain_text("They heard")
+
+
+def test_a_call_with_no_messages_has_no_you_typed_block(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call("live", status="live", verdict=None))
+    backend.put(make_call())
+    open_dashboard(page, base_url)
+    item = open_history(page)
+
+    for relay in (page.locator("#live .relay"), item.locator(".relay")):
+        expect(relay).to_have_count(1)
+        expect(relay).to_be_hidden()
+
+
+def test_a_message_that_was_not_delivered_is_not_shown_as_heard(page, serve):
+    backend, base_url = serve()
+    call = make_call()
+    call["transcript"] += [said("owner", "Never spoken", failed=True), said("agent", "ठीक है।")]
+    backend.put(call)
+    open_dashboard(page, base_url)
+
+    expect(open_history(page).locator(".relay")).to_be_hidden()
+
+
+def test_the_pair_appears_on_the_live_card_once_the_caller_hears_it(page, serve):
+    backend, base_url = serve()
+    call = make_call(status="live", verdict=None, language="te-IN")
+    backend.put(call)
+    open_dashboard(page, base_url)
+    relay = page.locator("#live .relay")
+    expect(relay).to_be_hidden()
+
+    call["transcript"] += [said("owner", "Call back in 1 hour"), said("agent", "ఒక గంట తర్వాత కాల్ చేయండి.")]
+    backend.push(call)
+
+    expect(relay.locator(".typed")).to_have_text(["Call back in 1 hour"])
+    expect(relay.locator(".heard")).to_have_text(["ఒక గంట తర్వాత కాల్ చేయండి."])
+    expect(relay.locator(".lang-chip")).to_have_text("Telugu")

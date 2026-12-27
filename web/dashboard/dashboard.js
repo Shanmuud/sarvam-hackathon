@@ -631,7 +631,8 @@ function liveCard(call) {
   transcript.el.setAttribute('aria-live', 'polite');
   const turn = el('p', 'turn');
   const takeover = createTakeover(call.call_id, upsert);
-  card.append(head, title, wave, meter.el, hangup.el, transcript.el, turn, takeover.el);
+  const relay = createRelay();
+  card.append(head, title, wave, meter.el, hangup.el, transcript.el, turn, takeover.el, relay.el);
   card.tabIndex = -1; // takes focus from the banner when there is no hang up button
 
   function tick() {
@@ -649,6 +650,7 @@ function liveCard(call) {
     hangup.update(call.live_risk);
     transcript.update(call.transcript);
     takeover.update(call.pending_owner_messages);
+    relay.update(call);
     tick();
   }
 
@@ -673,10 +675,11 @@ function freshCard(call) {
   const slot = summarySlot();
   const aftercare = createAftercare(call.call_id);
   const actions = el('div'); // after "Suniye", which is the first thing to do
+  const relay = createRelay();
   const details = el('details', 'details');
   const transcript = createTranscript();
   details.append(el('summary', '', 'Transcript'), transcript.el);
-  card.append(top, slot, aftercare.el, actions, details);
+  card.append(top, slot, aftercare.el, actions, relay.el, details);
 
   let seen;
   function update(next) {
@@ -691,6 +694,7 @@ function freshCard(call) {
       actions.replaceChildren(actionRow(next));
     }
     aftercare.update(next, summaryState(next));
+    relay.update(next);
     transcript.update(next.transcript);
   }
 
@@ -719,8 +723,9 @@ function historyItem(call) {
   const slot = summarySlot();
   const aftercare = createAftercare(call.call_id);
   const actions = el('div');
+  const relay = createRelay();
   const transcript = createTranscript();
-  panel.append(slot, aftercare.el, actions, el('h3', 'panel-title', 'Transcript'), transcript.el);
+  panel.append(slot, aftercare.el, actions, relay.el, el('h3', 'panel-title', 'Transcript'), transcript.el);
   item.append(toggle, panel);
 
   toggle.addEventListener('click', () => {
@@ -742,6 +747,7 @@ function historyItem(call) {
       actions.replaceChildren(actionRow(next));
     }
     aftercare.update(next, summaryState(next));
+    relay.update(next);
     transcript.update(next.transcript);
   }
 

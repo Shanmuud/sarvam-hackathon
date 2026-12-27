@@ -481,6 +481,15 @@ a.btn { display: flex; align-items: center; justify-content: center; color: var(
 
 .no-hangup .hangup-control, .no-retry .retry, .no-briefing .briefing { display: none !important; }
 
+/* ---------- you typed, they heard ---------- */
+
+.pair { margin-top: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--card); overflow-wrap: anywhere; }
+.relay-label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--text-xs); font-weight: 700; }
+.typed + .relay-label { margin-top: var(--space-2); }
+.typed, .heard { font-size: var(--text-m); }
+.heard { font-size: var(--text-l); font-weight: 600; }
+.lang-chip { padding: 0 var(--space-2); border: 1px solid var(--brand); border-radius: var(--radius-pill); color: var(--brand-text); }
+
 /* ---------- history ---------- */
 
 .history { container-type: inline-size; }
