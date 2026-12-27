@@ -1,0 +1,16 @@
+{
+  "name": "Kavalis",
+  "short_name": "Kavalis",
+  "description": "AI call shield for Indian families, powered by Sarvam AI.",
+  "start_url": "/dashboard/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#07151a",
+  "background_color": "#07151a",
+  "icons": [
+    { "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -1,5 +1,6 @@
 """Kavalis HTTP API. Run: uvicorn server.app:app"""
 import logging
+import mimetypes
 import pathlib
 import uuid
 
@@ -17,6 +18,7 @@ from server.store import Store, timestamp
 from server.turns import Calls, line, now
 
 log = logging.getLogger("kavalis")
+mimetypes.add_type("application/manifest+json", ".webmanifest")  # not every system knows it
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
