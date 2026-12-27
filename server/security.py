@@ -26,10 +26,15 @@ SCRIPTED_DEMO = "add ?mock=1 to the page address to watch the scripted demo, whi
 CALLER_POSTS = re.compile(r"/api/calls(/[^/]+/(turn|end))?")
 VOICE_NOTE_PATH = "/api/shield/voice-note"  # the shield anyone may try
 EVENTS_PATH = "/api/events"  # EventSource cannot send headers, so this one takes ?token=
+# Twilio cannot send the owner token: these check its signature instead (server/telephony.py).
+TELEPHONY_POSTS = {f"/api/telephony/twilio/{name}" for name in ("incoming", "turn", "status")}
+TELEPHONY_AUDIO = re.compile(r"/api/telephony/audio/[A-Za-z0-9_-]+")  # the unguessable link is the key
 
 
 def _is_public(method: str, path: str) -> bool:
-    if method == "POST" and (path == VOICE_NOTE_PATH or CALLER_POSTS.fullmatch(path)):
+    if method == "POST" and (path == VOICE_NOTE_PATH or path in TELEPHONY_POSTS or CALLER_POSTS.fullmatch(path)):
+        return True
+    if method == "GET" and TELEPHONY_AUDIO.fullmatch(path):
         return True
     return path.startswith("/api/demo/")
 
@@ -67,6 +72,16 @@ def from_owner(headers: list[tuple[bytes, bytes]], token: str) -> bool:
     return _matches((value for name, value in headers if name == b"x-owner-token"), token.encode("utf-8"))
 
 
+def has_owner_token(scope, token: str) -> bool:
+    """True if this request shows the owner's token: in the header, or as ?token= for the events."""
+    if from_owner(scope["headers"], token):
+        return True
+    if _route_path(scope) != EVENTS_PATH:
+        return False
+    query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+    return _matches((value.encode("utf-8") for value in query.get("token", [])), token.encode("utf-8"))
+
+
 def _matches(offered, token: bytes) -> bool:
     return any(hmac.compare_digest(value, token) for value in offered)
 
@@ -85,17 +100,9 @@ class OwnerGate:
         if self.token and scope["type"] in ("http", "websocket"):
             path = _route_path(scope)
             if path.startswith("/api/") and not _is_public(scope.get("method", ""), path):
-                if not self._has_token(scope, path):
+                if not has_owner_token(scope, self.token):
                     return await self._refuse(scope, receive, send)
         await self.app(scope, receive, send)
-
-    def _has_token(self, scope, path: str) -> bool:
-        if from_owner(scope["headers"], self.token):
-            return True
-        if path != EVENTS_PATH:
-            return False
-        query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
-        return _matches((value.encode("utf-8") for value in query.get("token", [])), self.token.encode("utf-8"))
 
     async def _refuse(self, scope, receive, send):
         if scope["type"] == "websocket":
@@ -141,12 +148,26 @@ class CallLimiter:
         self._day: deque[float] = deque(sorted(started))
         self._recent: dict[tuple[str, ...], deque[float]] = {}  # by (address,) and (address, session)
 
+    def _forget_yesterday(self, moment: float) -> None:
+        while self._day and self._day[0] <= moment - DAY:
+            self._day.popleft()
+
+    def phone_refusal(self) -> bool:
+        """Count one new phone call against the day, or say it cannot be taken. Every phone call
+        reaches us from Twilio, so the caps on a visitor and an address mean nothing here."""
+        with self._lock:
+            moment = now()
+            self._forget_yesterday(moment)
+            if len(self._day) >= self.per_day:
+                return True
+            self._day.append(moment)
+            return False
+
     def refusal(self, session: str, ip: str) -> str | None:
         """Count one new call, or say why it cannot be made."""
         with self._lock:
             moment = now()
-            while self._day and self._day[0] <= moment - DAY:
-                self._day.popleft()
+            self._forget_yesterday(moment)
             for key, times in list(self._recent.items()):
                 while times and times[0] <= moment - HOUR:
                     times.popleft()

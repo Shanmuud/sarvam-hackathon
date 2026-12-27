@@ -1,5 +1,6 @@
 """Kavalis HTTP API. Run: uvicorn server.app:app"""
 import logging
+import mimetypes
 import pathlib
 import uuid
 
@@ -10,13 +11,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from server import agent, events, sarvam, security, sessions, voice
-from server import shield_routes, voice_routes
+from server import shield_routes, telephony, voice_routes
 from server.sessions import current_session
 from server.settings import setting
 from server.store import Store, timestamp
 from server.turns import Calls, line, now
 
 log = logging.getLogger("kavalis")
+mimetypes.add_type("application/manifest+json", ".webmanifest")  # not every system knows it
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
@@ -69,6 +71,9 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
     app.add_middleware(security.NoStore)
     owner_token = setting("OWNER_TOKEN")
     app.add_middleware(security.OwnerGate, token=owner_token)
+    # Shows phone calls and turns the phone line on. Its own setting, so a public demo can take real
+    # calls without the owner token locking the site for every visitor.
+    phone_token = setting("PHONE_TOKEN") or owner_token
     # Added after the gate so it wraps it: preflights need no token and a 401 stays readable.
     origins = [o.strip().rstrip("/") for o in (setting("ALLOWED_ORIGINS") or "").split(",")]
     if any(origins):
@@ -86,9 +91,15 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
         status = f" (HTTP {exc.status})" if exc.status else ""
         return JSONResponse({"detail": f"Sarvam request failed{status}"}, status_code=502)
 
-    def own_call(call_id: str, session: str = Depends(current_session)) -> None:
+    def visible(request: Request, session: str = Depends(current_session)) -> tuple[str, ...]:
+        """Whose calls this request may see: its own, and the phone's with the phone token."""
+        if phone_token and security.has_owner_token(request.scope, phone_token):
+            return session, telephony.SESSION
+        return (session,)
+
+    def own_call(call_id: str, sessions: tuple = Depends(visible)) -> None:
         """404, as for no call at all, so that ids of other visitors' calls cannot be told apart."""
-        if not store.owns(call_id, session):
+        if not any(store.owns(call_id, session) for session in sessions):
             raise HTTPException(404, "No such call")
 
     owned = [Depends(own_call)]
@@ -97,11 +108,8 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
     def healthz():
         return {"status": "ok"}
 
-    @app.post("/api/calls")
-    def start_call(request: Request, session: str = Depends(current_session)):
-        refusal = limiter.refusal(session, security.client_ip(request.scope, trust_proxy))
-        if refusal:
-            raise HTTPException(429, refusal)
+    def open_call(session: str, **extra) -> tuple[dict, str, str]:
+        """A new call, greeted: (the record, the greeting's audio, its mime type)."""
         language = agent.DEFAULT_LANGUAGE
         audio, mime = voice.say(agent.GREETING, language, fixed=True)
         call = {
@@ -116,14 +124,23 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
             "summary_status": "pending",
             "ended_by": None,
             "hangup_requested": False,
+            **extra,
         }
         store.save(call, session)
+        return call, audio, mime
+
+    @app.post("/api/calls")
+    def start_call(request: Request, session: str = Depends(current_session)):
+        refusal = limiter.refusal(session, security.client_ip(request.scope, trust_proxy))
+        if refusal:
+            raise HTTPException(429, refusal)
+        call, audio, mime = open_call(session)
         return {
             "call_id": call["call_id"],
             "reply_text": agent.GREETING,
             "reply_audio_b64": audio,
             "reply_audio_mime": mime,
-            "language": language,
+            "language": call["language"],
         }
 
     @app.post("/api/calls/{call_id}/turn", dependencies=owned)
@@ -176,22 +193,23 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
         return calls.finish(call_id, owner=True)
 
     @app.get("/api/events")
-    async def call_events(session: str = Depends(current_session)):
+    async def call_events(sessions: tuple = Depends(visible)):
         return StreamingResponse(
-            events.stream(store, session),
+            events.stream(store, *sessions),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
     @app.get("/api/calls")
-    def list_calls(session: str = Depends(current_session)):
-        return store.list(session)
+    def list_calls(sessions: tuple = Depends(visible)):
+        return store.list(*sessions)
 
     @app.get("/api/calls/{call_id}", dependencies=owned)
     def get_call(call_id: str):
         return calls.require(call_id)
 
-    app.include_router(voice_routes.build_router(store))
+    app.include_router(voice_routes.build_router(store, visible))
+    app.include_router(telephony.build_router(calls, open_call, limiter, phone_token, trust_proxy))
     app.include_router(shield_routes.build_router(store.tts_dir, trust_proxy))
 
     # Mounted last so /api wins. html=True serves caller/index.html at /caller.

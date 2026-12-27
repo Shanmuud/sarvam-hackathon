@@ -87,10 +87,12 @@ class Store:
             call = self._calls.get(call_id)
             return None if call is None else _public(call)
 
-    def list(self, session: str) -> list[dict]:
-        """One session's calls, newest first."""
+    def list(self, *sessions: str) -> list[dict]:
+        """These sessions' calls, newest first."""
         with self._lock:
-            return [_public(c) for c in reversed(self._calls.values()) if c.get("session_id") == session]
+            calls = [_public(c) for c in reversed(self._calls.values()) if c.get("session_id") in sessions]
+        # Read back from disk, sessions are not interleaved in the order their calls were made.
+        return sorted(calls, key=lambda call: call.get("started_at", ""), reverse=True)
 
     def all_calls(self) -> list[dict]:
         """Every session's calls, for the server's own bookkeeping. Never answer a request with it."""
