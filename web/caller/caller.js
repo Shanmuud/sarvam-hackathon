@@ -214,10 +214,24 @@
   }
 
   /** Plays base64 audio. Resolves when it ends, fails, or is stopped. */
-  function playReply(current, base64, mime) {
+  function playReply(current, base64, mime, silentMs) {
     if (base64) return playSource(current, `data:${audioType(base64, mime)};base64,${base64}`);
+    return pauseFor(current, silentMs);
+  }
+
+  /** The time a line with no sound stays up. It stops like playback does. */
+  function pauseFor(current, ms = 1500) {
     stopPlayback(current);
-    return wait(1500);
+
+    return new Promise((resolve) => {
+      const timer = setTimeout(finish, ms);
+      function finish() {
+        clearTimeout(timer);
+        current.finishPlayback = null;
+        resolve();
+      }
+      current.finishPlayback = finish;
+    });
   }
 
   function playSource(current, source) {
@@ -308,8 +322,9 @@
     if (reply.pressAt) ui.mic.dataset.pressAt = reply.pressAt;
     else delete ui.mic.dataset.pressAt;
 
-    if (reply.reply_audio_b64) tellDemo('playback');
-    await playReply(current, reply.reply_audio_b64, reply.reply_audio_mime);
+    // A mock line is silent, but stands for a spoken one.
+    if (reply.reply_audio_b64 || reply.silentMs) tellDemo('playback');
+    await playReply(current, reply.reply_audio_b64, reply.reply_audio_mime, reply.silentMs);
     if (call !== current) return;
 
     if (reply.done) {
@@ -616,7 +631,8 @@
       ...step,
       language: 'te-IN',
       done: Boolean(step.done),
-      reply_audio_b64: mockVoice(step.reply_text),
+      // Captions only: no sound stands in for the voice. Long enough to read the line.
+      silentMs: Math.min(4000, Math.max(1500, step.reply_text.length * 45)),
       pressAt: step.pressAt && mockZero + step.pressAt,
       ownerLine: step.ownerLine && mockReply(step.ownerLine),
     };
@@ -646,17 +662,6 @@
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
     return new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
-  }
-
-  // A soft murmur, one blip per few characters, standing in for the agent's voice.
-  function mockVoice(text) {
-    const seconds = Math.min(4, Math.max(1.5, text.length * 0.045));
-    return makeWav(seconds, (t) => {
-      const syllable = Math.floor(t * 6);
-      const pitch = 170 + ((syllable * 37) % 5) * 22;
-      const envelope = Math.sin(Math.PI * ((t * 6) % 1)) ** 2;
-      return 0.07 * envelope * (Math.sin(2 * Math.PI * pitch * t) + 0.4 * Math.sin(4 * Math.PI * pitch * t));
-    });
   }
 
   /** Builds a mono 16-bit wav from a sample function and returns it as base64. */
