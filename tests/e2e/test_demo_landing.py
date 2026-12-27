@@ -23,7 +23,9 @@ def test_the_product_list_names_the_new_voice_and_a_working_translate():
 
 
 def test_the_page_says_which_voice_speaks_what():
-    assert "Live replies use Bulbul v3; the sample callers use Bulbul v4 Flash." in TEXT
+    # True whether or not KAVALIS_LIVE_VOICE is set: these are static pages.
+    assert "Live replies use Bulbul v3, or v4 Flash when the live voice is switched on" in TEXT
+    assert "can also speak a call's set lines" in TEXT
 
 
 def test_the_latest_model_is_only_claimed_for_the_briefing_and_the_comparison():
@@ -42,9 +44,11 @@ def test_the_page_states_no_statistics():
     assert not re.search(r"\d+(\.\d+)?\s*%|₹\s*\d|\bcrore\b|\blakh\b", TEXT)
 
 
-def test_the_demo_names_the_model_that_speaks_live_replies():
+def test_the_demo_names_no_bulbul_version_the_setting_could_change():
     demo = (pathlib.Path(__file__).resolve().parents[2] / "web" / "demo" / "index.html").read_text(encoding="utf-8")
 
-    assert sarvam.TTS_MODEL == "bulbul:v3"  # a new live model needs a new label
-    assert "<strong>Bulbul v3</strong>" in demo
+    assert sarvam.TTS_MODEL.startswith("bulbul:")  # another family needs a new label
+    assert "<strong>Bulbul</strong>" in demo
+    assert "briefing, comparison, optional set lines" in demo  # expressive mode
+    assert "Bulbul v3" not in demo  # KAVALIS_LIVE_VOICE moves the replies to Bulbul v4 Flash
     assert "scammer" not in demo  # one sample caller is a genuine delivery

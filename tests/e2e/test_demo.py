@@ -2,6 +2,7 @@
 
 No Sarvam call is made: live mode is loaded but Call is never pressed, and the wrapper is stubbed.
 """
+import base64
 import os
 import socket
 import threading
@@ -78,8 +79,18 @@ def phone(page):
 
 
 def open_mock_demo_while_the_caller_holds_the_mic(page, base_url):
+    """The page's clock only moves when the test moves it, so the mock's short hold cannot run out
+    between seeing it and acting on it."""
+    page.clock.install()
+    page.clock.pause_at(time.time() + 1)
     page.goto(f"{base_url}/demo/?mock=1")
-    expect(phone(page)).to_have_attribute("data-state", "recording", timeout=20_000)
+    deadline = time.monotonic() + 30
+    while phone(page).get_attribute("data-state") != "recording":
+        assert time.monotonic() < deadline, "the mock caller never held the mic"
+        page.clock.run_for(100)
+    # Old enough to be sent if it were released: under 300 ms any release looks like "ready".
+    page.clock.run_for(500)
+    expect(phone(page)).to_have_attribute("data-state", "recording", timeout=100)
 
 
 def test_the_mock_switch_adds_mock_to_both_frames_and_the_address(page, base_url):
@@ -125,7 +136,7 @@ def test_taking_over_by_pressing_the_mic_keeps_the_recording(page, base_url):
 
     page.frame_locator("#callerFrame").locator("#micButton").hover()
     page.mouse.down()
-    time.sleep(2)  # Longer than the mock caller's own hold.
+    page.clock.run_for(2_000)  # Longer than the mock caller's own hold.
     expect(phone(page)).to_have_attribute("data-state", "recording", timeout=100)
     page.mouse.up()
 
@@ -148,6 +159,22 @@ def test_right_clicking_the_mic_does_not_leave_the_mock_hold_recording(page, bas
     page.frame_locator("#callerFrame").locator("#micButton").click(button="right")
 
     expect(phone(page)).to_have_attribute("data-state", "ready", timeout=1_000)
+
+
+def test_the_mock_call_is_captions_only_with_no_fake_voice(page, base_url):
+    page.add_init_script("""
+        window.played = [];
+        const play = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function () { window.played.push(this.src); return play.call(this); };
+    """)
+    page.goto(f"{base_url}/demo/?mock=1")
+    # The second agent line is on screen, so the greeting has had its turn to be heard.
+    expect(page.frame_locator("#callerFrame").locator(".line-agent")).to_have_count(2, timeout=30_000)
+
+    played = page.locator("#callerFrame").element_handle().content_frame().evaluate("window.played")
+    for source in played:
+        assert not any(base64.b64decode(source.split(",", 1)[1])[44:]), "the mock played a sound"
+    expect(page.locator("[data-product='bulbul']")).to_have_attribute("data-lit", "true")
 
 
 @pytest.mark.parametrize("width, height", [(915, 412), (1280, 430), (900, 500), (900, 560), (1280, 560)])

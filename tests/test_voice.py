@@ -109,12 +109,12 @@ def test_tone_for_live_risk(risk, tone):
     assert voice.tone_for(risk) == tone
 
 
-def test_each_tone_sends_its_own_speaker_pace_pitch_and_loudness(fake):
+def test_each_tone_sends_its_own_pace_pitch_and_loudness(fake):
     for tone in ("warm", "cautious", "firm", "brisk"):
         voice.speak("नमस्ते", "hi-IN", tone)
 
     bodies = fake.bodies()
-    settings = [(b["speaker"], b["pace"], b["pitch"], b["loudness"]) for b in bodies]
+    settings = [(b["pace"], b["pitch"], b["loudness"]) for b in bodies]
     assert len(set(settings)) == 4
     for body in bodies:
         assert body["model"] == "bulbul:v4-flash"
@@ -124,7 +124,7 @@ def test_each_tone_sends_its_own_speaker_pace_pitch_and_loudness(fake):
 
 
 @pytest.mark.parametrize("language, speaker", [
-    ("te-IN", "kavitha_te_narration"), ("ta-IN", "gokul_ta_narration"), ("hi-IN", "ritu_hi_customer_warm"),
+    ("te-IN", "kavitha_te_conversation"), ("ta-IN", "ritu_hi_customer_warm"), ("hi-IN", "ritu_hi_customer_warm"),
 ])
 def test_speaker_matches_the_language(fake, language, speaker):
     voice.speak("hello", language, "warm", expressive=True)
@@ -268,7 +268,7 @@ def test_briefing_speaks_a_happy_summary_in_the_parents_language(fake, tmp_path)
 
     spoken = fake.bodies()[0]
     assert spoken["model"] == FAKE_MODEL
-    assert spoken["speaker"] == "kavitha_te_narration"
+    assert spoken["speaker"] == "kavitha_te_conversation"
     assert spoken["text"].startswith("<happy> ")
     assert "[SIGH]" not in spoken["text"] and "<shout>" not in spoken["text"]
 
@@ -493,7 +493,7 @@ def test_compare_is_remade_when_the_voice_setup_changes(client, fake, monkeypatc
     compare(client, "telugu")
     assert [b["model"] for b in fake.bodies()] == ["bulbul:v4-flash", FAKE_MODEL, "another-fake-model"]
 
-    monkeypatch.setitem(voice.LANGUAGE_SPEAKERS["te-IN"], "warm", "tarun_te_narration")
+    monkeypatch.setitem(voice.SPEAKERS, "te-IN", "kavitha_te_narration")
     compare(client, "telugu")
     assert len(fake.bodies()) == 5
 

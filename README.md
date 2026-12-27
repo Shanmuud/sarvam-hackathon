@@ -93,13 +93,23 @@ In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `p
 | sarvam-105b (chat) | `POST /v1/chat/completions` | Writes who / what / two-line summary, backup judge |
 | Sarvam Prism (Decisions API) | `POST /v2/systemone` | Live scam risk and its reason on every turn; final genuine / spam / scam verdict with probabilities |
 | Sarvam Translate (Mayura v1) | `POST /translate` | Puts the owner's message into the caller's language |
-| Bulbul v3 (text-to-speech) | `POST /text-to-speech` | Speaks the agent's lines in a female voice (`ishita`), cached by voice, language and text |
-| Bulbul v4 Flash (text-to-speech) | `POST /text-to-speech` | Tone-aware voice and the "before" side of the voice comparison |
-| Sarvam's latest TTS model | `POST /text-to-speech` | Speaks the parent briefing, and the "after" side of the comparison |
+| Bulbul v3 (text-to-speech) | `POST /text-to-speech` | Speaks the agent's lines in a female voice (`ishita`), the default for calls |
+| Bulbul v4 Flash (text-to-speech) | `POST /text-to-speech` | Speaks calls when `KAVALIS_LIVE_VOICE` is set, and the "before" side of the voice comparison |
+| Sarvam's latest TTS model | `POST /text-to-speech` | Speaks the parent briefing and the "after" side of the comparison, and a call's scripted lines with `KAVALIS_LIVE_VOICE=expressive` |
 
 ## Voice
 
-`server/voice.py` picks a tone from a call's live risk and speaks a line with it:
+`KAVALIS_LIVE_VOICE` (environment) picks the voice of a call:
+
+| Value | Scripted lines (greeting, hang-up warning, goodbye, repeat, shield advice) | Live replies and relayed messages |
+|---|---|---|
+| unset or anything else | Bulbul v3 | Bulbul v3 |
+| `flash` | Bulbul v4 Flash | Bulbul v4 Flash |
+| `expressive` | Sarvam's latest TTS model, Flash if it fails or is too slow | Bulbul v4 Flash |
+
+With `flash` or `expressive` each language has one woman's voice, whatever the tone: `kavitha_te_conversation` for Telugu and `ritu_hi_customer_warm` for Hindi, Tamil, English and the other languages. Sarvam's docs [list the voices Ritu and Kavitha as female](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/how-to/change-the-speaker-voice) (as Bulbul v3 speakers) and [map both names to these v4 personas](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/best-practices). Clips are cached by everything sent (model, speaker, language, text, pace, pitch, loudness), so changing the setting never replays another voice's clip.
+
+`server/voice.py` also has tones, chosen from a call's live risk. On Flash they change only pace, pitch and loudness:
 
 | Tone | When | Sound |
 |---|---|---|
@@ -110,7 +120,7 @@ In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `p
 
 The tone is not yet applied to live call turns.
 
-Every line of a live call goes through `voice.say`. For Hindi audio it spells the product name कवालिस, because Bulbul v3 reads the Latin spelling as something else; the transcript still shows "Kavalis".
+Every line of a live call goes through `voice.say`. For Hindi audio it spells the product name कवालिस, because Bulbul reads the Latin spelling as something else; the transcript still shows "Kavalis".
 
 **Listen for Amma/Papa.** `POST /api/calls/{id}/briefing` sums a finished call up in two sentences, translates them into Hindi, Telugu or Tamil with Sarvam Translate, and speaks them with Sarvam's latest TTS model: cheerful for a genuine call, a sigh and then reassurance for a scam. It is cached per call and language, and remade if the voice setup changes.
 
