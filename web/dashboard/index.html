@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="dashboard.css">
   <script src="mock.js" defer></script>
   <script src="aftercare.js" defer></script>
+  <script src="story.js" defer></script>
+  <script src="voicelab.js" defer></script>
   <script src="dashboard.js" defer></script>
 </head>
 <body>
@@ -70,6 +72,16 @@
         <h2 class="section-title">History</h2>
         <div id="history" class="history"></div>
         <p id="history-empty" class="empty" hidden>No past calls yet.</p>
+      </section>
+
+      <section id="voicelab" aria-labelledby="voicelab-title" hidden>
+        <h2 id="voicelab-title" class="section-title">Voice Lab</h2>
+        <div class="card voicelab">
+          <p>The same line in two voices. Which sounds more like a person?</p>
+          <p id="voicelab-text" class="voicelab-text" dir="auto"></p>
+          <div id="voicelab-voices" class="voicelab-voices"></div>
+          <p id="voicelab-status" role="status"></p>
+        </div>
       </section>
     </div>
   </main>

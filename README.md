@@ -48,7 +48,7 @@ Set these as environment variables. Each `HAANJI_*` name also has a `KAVALIS_*` 
 | `HAANJI_MAX_CALLS_PER_DAY` | `150` | New calls in any 24 hours, from everyone, then `429`. |
 | `KAVALIS_TRUST_PROXY` | unset | `1` takes the visitor's address from `X-Forwarded-For` (the right-most entry that is not a private or Cloudflare address) and believes `X-Forwarded-Proto`. Set it only behind a proxy. |
 
-The dashboard in `web/` does not send the token yet (nor show `summary_status` or `failed` lines): until it does, setting a token leaves `/dashboard` unable to load calls.
+With a token set, open the dashboard once as `/dashboard/?token=…`; it keeps the token on that device.
 
 Behind a reverse proxy, set `KAVALIS_TRUST_PROXY=1` and run uvicorn with `--no-proxy-headers`, so the caps see the real caller.
 
@@ -83,6 +83,18 @@ E2E_REAL_SARVAM=1 pytest tests/e2e -s   # real Sarvam: uses your key and credits
 Test coverage: the browser JavaScript in `web/` has no unit tests; only the end-to-end test above exercises it.
 
 In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `python -m tests.e2e.make_fixture` regenerates the fixture with Bulbul.
+
+## The family's dashboard
+
+`/dashboard/` is what a worried son or daughter sees.
+
+- **Suniye first.** On a finished call the first action is *Suniye*: one tap plays the parent briefing in the call's language, or the last one chosen. While it is made the button waits; if it fails it offers to try again.
+- **1930 or Chakshu.** A scam call offers two ways to report. Money already sent: call [1930](tel:1930), then file on [cybercrime.gov.in](https://cybercrime.gov.in/). Nothing lost: report the number on [Chakshu](https://sancharsaathi.gov.in/sfc/), on the Department of Telecom's Sanchar Saathi portal.
+- **You typed → They heard.** Each message you sent, beside the translated line the caller heard. The language chip is the call's latest language. A message that could not be delivered is not listed.
+- **Scam stages.** Contact → Pretext → Pressure → Ask (OTP, money or app) → Hang-up, lit from Prism's warning sign; a live scam score of 0.35 or more also lights Pretext. A finished call with no scam signals has no ladder. The server keeps only the latest score, so the page remembers the earlier stages, and a reload shows only what the last score says.
+  - The ladder also reads `live_risk.signals` (from `agent.assess(extra=...)`): a question with the id `pretext`, `pressure` or `ask` answered `yes` lights that stage. The server does not ask these yet.
+- **Voice Lab.** One fixed line in two voices, Bulbul v4 Flash and Sarvam's latest TTS model. It is hidden when `GET /api/demo/tts-compare` answers `503` or fails. Opening the dashboard asks for it, which makes both clips the first time (they are cached after that).
+- **Block** is a mark on that device only. It does not stop calls.
 
 ## Sarvam products
 
