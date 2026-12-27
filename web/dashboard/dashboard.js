@@ -312,7 +312,6 @@ function summaryBody(call) {
     body.append(el('p', 'undelivered', `Not delivered before the call ended: ${text}`));
   }
 
-  body.append(actionRow(call));
   return body;
 }
 
@@ -673,10 +672,11 @@ function freshCard(call) {
 
   const slot = summarySlot();
   const aftercare = createAftercare(call.call_id);
+  const actions = el('div'); // after "Suniye", which is the first thing to do
   const details = el('details', 'details');
   const transcript = createTranscript();
   details.append(el('summary', '', 'Transcript'), transcript.el);
-  card.append(top, slot, aftercare.el, details);
+  card.append(top, slot, aftercare.el, actions, details);
 
   let seen;
   function update(next) {
@@ -688,6 +688,7 @@ function freshCard(call) {
     if (seen !== signature(next)) {
       seen = signature(next);
       slot.replaceChildren(summaryBody(next));
+      actions.replaceChildren(actionRow(next));
     }
     aftercare.update(next, summaryState(next));
     transcript.update(next.transcript);
@@ -717,8 +718,9 @@ function historyItem(call) {
   panel.hidden = true;
   const slot = summarySlot();
   const aftercare = createAftercare(call.call_id);
+  const actions = el('div');
   const transcript = createTranscript();
-  panel.append(slot, aftercare.el, el('h3', 'panel-title', 'Transcript'), transcript.el);
+  panel.append(slot, aftercare.el, actions, el('h3', 'panel-title', 'Transcript'), transcript.el);
   item.append(toggle, panel);
 
   toggle.addEventListener('click', () => {
@@ -737,6 +739,7 @@ function historyItem(call) {
     if (seen !== signature(next)) {
       seen = signature(next);
       slot.replaceChildren(summaryBody(next));
+      actions.replaceChildren(actionRow(next));
     }
     aftercare.update(next, summaryState(next));
     transcript.update(next.transcript);

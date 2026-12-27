@@ -40,7 +40,8 @@ function createBriefing(callId) {
   telugu.lang = 'te';
   const both = el('strong');
   both.append(hindi, ' / ', telugu);
-  words.append(both, el('span', '', 'Listen for Amma / Papa'));
+  const what = el('span', '', 'Listen for Amma / Papa');
+  words.append(both, what);
   listen.append(icon, words);
 
   const status = el('p', 'briefing-status');
@@ -51,13 +52,15 @@ function createBriefing(callId) {
   audio.controls = true;
   audio.hidden = true;
   audio.setAttribute('aria-label', 'Spoken briefing');
-  box.append(picker, listen, status, spoken, audio);
+  // The button comes first: one tap is enough, and the language is already chosen.
+  box.append(listen, status, picker, spoken, audio);
 
   let busy = false;
   listen.addEventListener('click', async () => {
     if (busy) return;
     busy = true;
     listen.setAttribute('aria-disabled', 'true');
+    what.textContent = 'Listen for Amma / Papa';
     status.textContent = 'Getting it ready…';
     try {
       const language = radios.find((radio) => radio.checked).value;
@@ -78,6 +81,7 @@ function createBriefing(callId) {
         status.textContent = error.status === 409
           ? 'The summary is not ready yet. Try again in a moment.'
           : 'Could not get the briefing. Please try again.';
+        what.textContent = 'Try again';
       }
     } finally {
       busy = false;

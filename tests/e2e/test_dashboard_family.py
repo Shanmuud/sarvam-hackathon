@@ -1,0 +1,83 @@
+"""The family's view of a call, in a real browser. Run: E2E=1 pytest tests/e2e/test_dashboard_family.py
+
+The server is faked as in test_dashboard_guardian.py. Calls have fixed old dates.
+"""
+import os
+
+import pytest
+
+if os.environ.get("E2E") != "1":
+    pytest.skip("browser test: set E2E=1 to run it", allow_module_level=True)
+
+from tests.e2e.test_dashboard_guardian import (  # noqa: E402,F401
+    browser, expect, height_of, make_call, open_dashboard, open_history, page, serve,
+)
+
+# ---------- Suniye first ----------
+
+
+def top_of(locator) -> float:
+    return locator.bounding_box()["y"]
+
+
+def test_suniye_is_the_first_action_on_a_family_card(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(caller_number="+91 98765 43210"))
+    open_dashboard(page, base_url)
+
+    item = open_history(page)
+
+    first = item.locator(".panel").locator("button:visible, a:visible, input:visible").first
+    expect(first).to_have_class("listen")
+    listen = item.locator(".listen")
+    assert height_of(listen) >= 48
+    for later in (item.get_by_role("link", name="Call back"), item.locator(".btn-block"),
+                  item.locator(".langs")):
+        assert top_of(listen) < top_of(later)
+
+
+def test_one_tap_speaks_in_the_language_of_the_call(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call(language="te-IN"))
+    open_dashboard(page, base_url)
+    item = open_history(page)
+
+    item.locator(".listen").click()
+
+    expect(item.locator(".briefing-text")).to_have_text("Briefing in te-IN")
+
+
+def test_the_button_shows_that_the_briefing_is_loading(page, serve):
+    backend, base_url = serve()
+    backend.delays["briefing"] = 1.5
+    backend.put(make_call())
+    open_dashboard(page, base_url)
+    item = open_history(page)
+    listen = item.locator(".listen")
+
+    listen.click()
+
+    expect(listen).to_have_attribute("aria-disabled", "true")
+    expect(item.locator(".briefing-status")).to_contain_text("Getting it ready")
+    expect(item.locator(".briefing-text")).to_be_visible()
+    expect(listen).not_to_have_attribute("aria-disabled", "true")
+
+
+def test_a_failed_briefing_can_be_tried_again(page, serve):
+    backend, base_url = serve()
+    backend.failing["briefing"] = 502
+    backend.put(make_call())
+    open_dashboard(page, base_url)
+    item = open_history(page)
+    listen = item.locator(".listen")
+
+    listen.click()
+    expect(item.locator(".briefing-status")).to_contain_text("Could not get the briefing")
+    expect(listen).to_contain_text("Try again")
+
+    del backend.failing["briefing"]
+    listen.click()
+
+    expect(item.locator(".briefing-text")).to_have_text("Briefing in hi-IN")
+    expect(item.locator(".briefing-status")).to_have_text("")
+    expect(listen).to_contain_text("Listen for Amma / Papa")

@@ -163,6 +163,7 @@ def build_app(backend: Backend, data_dir, features) -> FastAPI:
     if "briefing" in features:
         @app.post("/api/calls/{call_id}/briefing")
         def briefing(call_id: str, body: dict):
+            time.sleep(backend.delays.get("briefing", 0))
             backend.check("briefing")
             return {"text": f"Briefing in {body['language']}", "audio_b64": SILENCE,
                     "mime": "audio/wav", "language": body["language"]}
