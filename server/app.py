@@ -71,6 +71,9 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
     app.add_middleware(security.NoStore)
     owner_token = setting("OWNER_TOKEN")
     app.add_middleware(security.OwnerGate, token=owner_token)
+    # Shows phone calls and turns the phone line on. Its own setting, so a public demo can take real
+    # calls without the owner token locking the site for every visitor.
+    phone_token = setting("PHONE_TOKEN") or owner_token
     # Added after the gate so it wraps it: preflights need no token and a 401 stays readable.
     origins = [o.strip().rstrip("/") for o in (setting("ALLOWED_ORIGINS") or "").split(",")]
     if any(origins):
@@ -89,8 +92,8 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
         return JSONResponse({"detail": f"Sarvam request failed{status}"}, status_code=502)
 
     def visible(request: Request, session: str = Depends(current_session)) -> tuple[str, ...]:
-        """Whose calls this request may see: its own, and the phone's with the owner's token."""
-        if owner_token and security.has_owner_token(request.scope, owner_token):
+        """Whose calls this request may see: its own, and the phone's with the phone token."""
+        if phone_token and security.has_owner_token(request.scope, phone_token):
             return session, telephony.SESSION
         return (session,)
 
@@ -206,7 +209,7 @@ def create_app(data_dir: pathlib.Path | None = None, web_dir: pathlib.Path = WEB
         return calls.require(call_id)
 
     app.include_router(voice_routes.build_router(store, visible))
-    app.include_router(telephony.build_router(calls, open_call, limiter, owner_token, trust_proxy))
+    app.include_router(telephony.build_router(calls, open_call, limiter, phone_token, trust_proxy))
     app.include_router(shield_routes.build_router(store.tts_dir, trust_proxy))
 
     # Mounted last so /api wins. html=True serves caller/index.html at /caller.

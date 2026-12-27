@@ -41,7 +41,7 @@ Set these as environment variables. Each `HAANJI_*` name also has a `KAVALIS_*` 
 
 | Variable | Default | Effect |
 |---|---|---|
-| `HAANJI_OWNER_TOKEN` | unset (open) | Every `/api/*` route needs the header `X-Owner-Token`, except the ones a caller uses: `POST /api/calls`, `POST /api/calls/{id}/turn`, `POST /api/calls/{id}/end`, `POST /api/shield/voice-note`, `/api/demo/*`, and Twilio's `/api/telephony/*` (which check Twilio's signature instead). `/api/events` also accepts `?token=`. It also turns on [real phone calls](#real-phone-calls). |
+| `HAANJI_OWNER_TOKEN` | unset (open) | Every `/api/*` route needs the header `X-Owner-Token`, except the ones a caller uses: `POST /api/calls`, `POST /api/calls/{id}/turn`, `POST /api/calls/{id}/end`, `POST /api/shield/voice-note`, `/api/demo/*`, and Twilio's `/api/telephony/*` (which check Twilio's signature instead). `/api/events` also accepts `?token=`. If `KAVALIS_PHONE_TOKEN` is unset, it also turns on [real phone calls](#real-phone-calls). |
 | `HAANJI_ALLOWED_ORIGINS` | unset (same origin only) | Comma-separated origins allowed to call the API from a browser (CORS). Their requests carry no session cookie, so they cannot continue a call they start. |
 | `HAANJI_MAX_CALLS_PER_IP_HOUR` | `10` | New calls one visitor (session and address) may start per hour, then `429`. |
 | `KAVALIS_MAX_CALLS_PER_NETWORK_HOUR` | the daily cap (off) | New calls per hour from one address, whatever the cookie, then `429`. Without it, a client that throws its cookie away is held only by the daily cap. |
@@ -62,7 +62,7 @@ Kavalis can answer a real Twilio number. Twilio posts to three webhooks, and eac
 |---|---|---|
 | `TWILIO_AUTH_TOKEN` | yes | Every webhook must carry Twilio's `X-Twilio-Signature` made with it, else `403`. Also downloads recordings. Read from the environment, else `.env`. |
 | `TWILIO_ACCOUNT_SID` | yes | With the token, the login for downloading recordings. Read from the environment, else `.env`. |
-| `KAVALIS_OWNER_TOKEN` | yes | Without it telephony answers `503`. It is the only way to see phone calls. Environment only. |
+| `KAVALIS_PHONE_TOKEN` | yes (or the owner token) | Turns the phone line on and is the only way to see phone calls; without it, or the owner token, telephony answers `503`. Unlike the owner token it locks nothing, so a public demo stays open while its phone calls stay private. Environment only. |
 | `KAVALIS_PUBLIC_BASE_URL` | behind a tunnel | The address Twilio calls, such as `https://calls.example.com`. It is what the signature is checked against and what audio links start with. Without it, a proxy named by `KAVALIS_TRUST_PROXY=1` is believed, else the request's own address. |
 | `KAVALIS_TELEPHONY_INSECURE` | never in public | `1` accepts **unsigned** requests when `TWILIO_AUTH_TOKEN` is unset, for local testing with `curl`. Anyone who finds the address can then spend your Sarvam credits. |
 
@@ -78,7 +78,7 @@ Kavalis can answer a real Twilio number. Twilio posts to three webhooks, and eac
 cloudflared tunnel --url http://localhost:8000        # in its own terminal; prints an https address
 
 # .env already holds SARVAM_API_KEY; add TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN to it
-$env:KAVALIS_OWNER_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
+$env:KAVALIS_PHONE_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
 $env:KAVALIS_PUBLIC_BASE_URL = "https://<printed-name>.trycloudflare.com"
 uvicorn server.app:app --timeout-graceful-shutdown 2
 ```
@@ -87,16 +87,16 @@ Put the printed address into both console fields (it changes each time `cloudfla
 
 ### Who sees phone calls
 
-Callers are real people, so their words are personal data. Phone calls are filed apart from every browser's calls and appear on `/api/calls`, `/api/events` and the owner actions only when the request carries the owner token (`X-Owner-Token`, or `?token=` on `/api/events`). Only the last 4 digits of the caller's number are kept. Like other calls they are dropped a day after the latest one. Twilio keeps its own recordings; delete them in its console.
+Callers are real people, so their words are personal data. Phone calls are filed apart from every browser's calls and appear on `/api/calls`, `/api/events` and the owner actions only when the request carries the phone token (as `X-Owner-Token`, or `?token=` on `/api/events`; the dashboard sends what it was opened with). Only the last 4 digits of the caller's number are kept. Like other calls they are dropped a day after the latest one. Twilio keeps its own recordings; delete them in its console.
 
 To watch the call, open the dashboard with the token once (same PowerShell), or read the calls with `curl`:
 
 ```powershell
-Start-Process "http://127.0.0.1:8000/dashboard/?token=$env:KAVALIS_OWNER_TOKEN"
-curl.exe -H "X-Owner-Token: $env:KAVALIS_OWNER_TOKEN" http://127.0.0.1:8000/api/calls
+Start-Process "http://127.0.0.1:8000/dashboard/?token=$env:KAVALIS_PHONE_TOKEN"
+curl.exe -H "X-Owner-Token: $env:KAVALIS_PHONE_TOKEN" http://127.0.0.1:8000/api/calls
 ```
 
-On a public deployment, setting `KAVALIS_OWNER_TOKEN` also locks `/dashboard` and the demo's dashboard for every visitor who does not have the token.
+On a public deployment, use `KAVALIS_PHONE_TOKEN` and leave `KAVALIS_OWNER_TOKEN` unset: the owner token would lock `/dashboard` and the demo's dashboard for every visitor. Open `/dashboard/?token=<phone token>` once on your own phone to see the phone calls.
 
 ## Install as a phone app
 

@@ -22,3 +22,13 @@ services:
         value: "40"
       - key: HAANJI_MAX_CALLS_PER_DAY
         sync: false
+      # Real phone calls (README, "Real phone calls"). The phone token shows phone calls and locks nothing.
+      - key: KAVALIS_PHONE_TOKEN
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      # Your Render address, e.g. https://kavalis.onrender.com: Twilio signatures are checked against it.
+      - key: KAVALIS_PUBLIC_BASE_URL
+        sync: false

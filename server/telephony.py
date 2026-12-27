@@ -144,7 +144,7 @@ def build_router(
     calls: Calls,
     open_call: Callable[..., tuple[dict, str, str]],
     limiter: security.CallLimiter,
-    owner_token: str | None,
+    phone_token: str | None,
     trust_proxy: bool,
 ) -> APIRouter:
     router = APIRouter()
@@ -153,7 +153,7 @@ def build_router(
     auth_token = secret("TWILIO_AUTH_TOKEN")
     public_base = (setting("PUBLIC_BASE_URL") or "").rstrip("/")
     insecure = setting("TELEPHONY_INSECURE") == "1"
-    enabled = bool(owner_token and (auth_token or insecure))
+    enabled = bool(phone_token and (auth_token or insecure))  # no one could see a call without it
     if enabled and not auth_token:
         log.warning("Telephony accepts unsigned requests: local testing only")
 

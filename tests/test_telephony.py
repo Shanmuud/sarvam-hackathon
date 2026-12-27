@@ -591,3 +591,44 @@ def test_the_credentials_and_the_callers_number_are_never_logged_or_answered(cli
     assert "recording" in caplog.text.lower()  # the failure was logged, only not what was in it
     for secret in (AUTH_TOKEN, ACCOUNT_SID, CALLER[1:]):
         assert secret not in said
+
+
+# --- A public demo with a phone line: the site stays open, phone calls stay private -------------
+
+PHONE = "test-phone-token"
+
+
+@pytest.fixture
+def public_site(settings, fake, media, tmp_path):
+    """Deployed for judges: no owner token, so nothing is locked; a phone token turns the line on."""
+    settings.delenv("KAVALIS_OWNER_TOKEN")
+    settings.setenv("KAVALIS_PHONE_TOKEN", PHONE)
+    return build(tmp_path)
+
+
+def test_a_phone_token_alone_turns_the_phone_line_on(public_site):
+    call_id, elements = answer(public_site)
+    assert "Record" in [e.tag for e in elements]
+    assert call_id
+
+
+def test_a_phone_token_does_not_lock_the_site(public_site):
+    assert public_site.get("/api/calls").status_code == 200
+
+
+def test_only_the_phone_token_shows_phone_calls_on_a_public_site(public_site):
+    call_id, _ = answer(public_site)
+
+    assert call_id not in [c["call_id"] for c in public_site.get("/api/calls").json()]
+    assert public_site.get(f"/api/calls/{call_id}").status_code == 404
+    assert public_site.get(f"/api/calls/{call_id}", headers={"X-Owner-Token": "wrong"}).status_code == 404
+
+    shown = public_site.get("/api/calls", headers={"X-Owner-Token": PHONE}).json()
+    assert call_id in [c["call_id"] for c in shown]
+    assert public_site.get(f"/api/calls/{call_id}", headers={"X-Owner-Token": PHONE}).status_code == 200
+
+
+def test_without_any_token_the_phone_line_stays_off(settings, fake, media, tmp_path):
+    settings.delenv("KAVALIS_OWNER_TOKEN")
+    client = build(tmp_path)
+    assert twilio(client, "/api/telephony/twilio/incoming").status_code == 503
