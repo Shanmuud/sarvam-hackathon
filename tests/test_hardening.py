@@ -73,11 +73,12 @@ def test_the_backup_judge_is_told_the_same(client, fake):
     assert "untrusted" in judge["messages"][0]["content"]
 
 
-# --- The caller is told it is an AI ------------------------------------------
+# --- The caller is told they are speaking to an assistant ----------------------
+# Rishi's decision (2026-12-27): the greeting says "assistant", without the name or "AI", so it sounds natural.
 
-def test_the_greeting_says_it_is_an_ai(client, fake):
+def test_the_greeting_says_it_is_an_assistant(client, fake):
     greeting = start(client)["reply_text"]
-    assert greeting == "Haan ji, main Kavalis AI assistant bol rahi hoon. Kaun bol raha hai?"
+    assert greeting == "Haan ji, main assistant bol rahi hoon. Kaun bol raha hai?"
     assert fake.bodies("/text-to-speech")[0]["text"] == voice.spoken_form(greeting, "hi-IN")
 
 

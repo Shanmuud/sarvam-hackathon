@@ -144,7 +144,7 @@ Scams also arrive as forwarded WhatsApp voice notes. At <http://127.0.0.1:8000/s
 
 | Method and path | Request | Response |
 |---|---|---|
-| `POST /api/calls` | none | `{call_id, reply_text, reply_audio_b64, reply_audio_mime, language}` (greeting: "Haan ji, main Kavalis AI assistant bol rahi hoon. Kaun bol raha hai?") |
+| `POST /api/calls` | none | `{call_id, reply_text, reply_audio_b64, reply_audio_mime, language}` (greeting: "Haan ji, main assistant bol rahi hoon. Kaun bol raha hai?") |
 | `POST /api/calls/{id}/turn` | multipart field `audio` (webm/opus or wav, up to 30 s) | `{caller_text, language, reply_text, reply_audio_b64, reply_audio_mime, done}` |
 | `POST /api/calls/{id}/owner_message` | JSON `{text}`, up to 500 characters | `call` |
 | `POST /api/calls/{id}/end` | none | `call`; with an owner token set, a request without it gets only `{call_id, status}` |

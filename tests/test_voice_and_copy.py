@@ -53,11 +53,10 @@ def test_the_hang_up_line_says_what_was_noted():
 
 
 # Bulbul v3 reads the Latin spelling in the Hindi greeting as something like "CBI".
-def test_the_hindi_voice_is_given_the_name_as_it_should_sound(client, fake):
-    body = start(client)
+def test_the_hindi_voice_is_given_the_name_as_it_should_sound(fake):
+    voice.say("Main Kavalis se bol rahi hoon.", "hi-IN")
 
-    assert "Kavalis" in body["reply_text"]
-    assert fake.bodies("/text-to-speech")[0]["text"] == body["reply_text"].replace("Kavalis", "कवालिस")
+    assert fake.bodies("/text-to-speech")[0]["text"] == "Main कवालिस se bol rahi hoon."
 
 
 def test_other_languages_keep_the_name_as_written(fake):
