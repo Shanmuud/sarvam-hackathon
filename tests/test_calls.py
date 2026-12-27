@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from server import agent
 from server.app import create_app
+from tests.test_app import seed_own_calls, visitor
 from tests.test_app import (  # noqa: F401  (fake and client are fixtures)
     client, end, fake, get_call, say, send, start,
 )
@@ -108,8 +109,8 @@ def test_a_summary_interrupted_by_a_restart_is_not_left_pending(fake, tmp_path):
         {"call_id": "old-silent", "status": "ended", "transcript": [], "summary": None},
         {"call_id": "old-live", "status": "live", "transcript": [], "summary": None},
     ]
-    (data / "calls.json").write_text(json.dumps(calls), encoding="utf-8")
-    client = TestClient(create_app(data_dir=data, web_dir=tmp_path / "web"))
+    seed_own_calls(data, json.dumps(calls))
+    client = visitor(create_app(data_dir=data, web_dir=tmp_path / "web"))
 
     seen = {c["call_id"]: (c["summary_status"], c["ended_by"]) for c in client.get("/api/calls").json()}
     assert seen == {
