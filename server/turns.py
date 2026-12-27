@@ -81,7 +81,8 @@ class Calls:
                 raise HTTPException(409, "Call has ended")
             count = self._turns[call_id] = self._turns.get(call_id, 0) + 1
             # Past the limit (earlier turns failed) the audio is not even transcribed.
-            caller_text, detected = ("", None) if count > MAX_TURNS_PER_CALL else sarvam.stt(audio)
+            silent = not audio or count > MAX_TURNS_PER_CALL  # a phone line that recorded nothing
+            caller_text, detected = ("", None) if silent else sarvam.stt(audio)
             heard = line("caller", caller_text) if caller_text else None
             # The owner sees the words now, not when the reply is ready.
             with self.editing(call_id) as call:

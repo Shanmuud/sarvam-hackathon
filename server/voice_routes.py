@@ -5,13 +5,12 @@ import json
 import os
 import pathlib
 import threading
-from typing import Literal
+from typing import Callable, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from server import sarvam, voice
-from server.sessions import current_session
 from server.store import Store
 
 # The comparison only ever speaks these, so it cannot be used to spend credits.
@@ -50,14 +49,14 @@ def _translated(summary: dict, language: str) -> str:
     return tagged
 
 
-def build_router(store: Store) -> APIRouter:
+def build_router(store: Store, visible: Callable[..., tuple[str, ...]]) -> APIRouter:
     router = APIRouter()
     compare_lock = threading.Lock()  # one paid request per sample and side
 
     @router.post("/api/calls/{call_id}/briefing")
-    def briefing(call_id: str, request: BriefingRequest, session: str = Depends(current_session)):
+    def briefing(call_id: str, request: BriefingRequest, sessions: tuple = Depends(visible)):
         """The call in two warm sentences, in the parent's language. Cached until the voice setup changes."""
-        if not store.owns(call_id, session):
+        if not any(store.owns(call_id, session) for session in sessions):
             raise HTTPException(404, "No such call")
         language = request.language
         with store.lock(call_id):

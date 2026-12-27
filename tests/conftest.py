@@ -4,14 +4,19 @@ import os
 import pytest
 import requests
 
-from server import sarvam
+from server import sarvam, telephony
 
 
 @pytest.fixture(autouse=True)
 def no_ambient_settings(monkeypatch):
     for name in list(os.environ):
-        if name.startswith(("HAANJI_", "KAVALIS_")):
+        if name.startswith(("HAANJI_", "KAVALIS_", "TWILIO_")):
             monkeypatch.delenv(name)
+
+
+@pytest.fixture(autouse=True)
+def no_twilio_account_from_the_env_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(telephony, "ENV_FILE", tmp_path / "no-twilio.env")
 
 
 @pytest.fixture(autouse=True)
