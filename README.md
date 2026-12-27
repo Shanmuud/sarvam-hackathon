@@ -48,7 +48,7 @@ Set these as environment variables. Each `HAANJI_*` name also has a `KAVALIS_*` 
 | `HAANJI_MAX_CALLS_PER_DAY` | `150` | New calls in any 24 hours, from everyone, then `429`. |
 | `KAVALIS_TRUST_PROXY` | unset | `1` takes the visitor's address from `X-Forwarded-For` (the right-most entry that is not a private or Cloudflare address) and believes `X-Forwarded-Proto`. Set it only behind a proxy. |
 
-The dashboard in `web/` does not send the token yet (nor show `summary_status` or `failed` lines): until it does, setting a token leaves `/dashboard` unable to load calls.
+With a token set, open `/dashboard/?token=<token>` once in each browser: the dashboard keeps it and sends it from then on. Without it the dashboard stays locked.
 
 Behind a reverse proxy, set `KAVALIS_TRUST_PROXY=1` and run uvicorn with `--no-proxy-headers`, so the caps see the real caller.
 
@@ -89,13 +89,14 @@ Put the printed address into both console fields (it changes each time `cloudfla
 
 Callers are real people, so their words are personal data. Phone calls are filed apart from every browser's calls and appear on `/api/calls`, `/api/events` and the owner actions only when the request carries the owner token (`X-Owner-Token`, or `?token=` on `/api/events`). Only the last 4 digits of the caller's number are kept. Like other calls they are dropped a day after the latest one. Twilio keeps its own recordings; delete them in its console.
 
-The dashboard does not send the token yet, so read the call with it (in the same PowerShell):
+To watch the call, open the dashboard with the token once (same PowerShell), or read the calls with `curl`:
 
 ```powershell
+Start-Process "http://127.0.0.1:8000/dashboard/?token=$env:KAVALIS_OWNER_TOKEN"
 curl.exe -H "X-Owner-Token: $env:KAVALIS_OWNER_TOKEN" http://127.0.0.1:8000/api/calls
 ```
 
-The same limit applies to a deployment: setting `KAVALIS_OWNER_TOKEN` there stops the web `/dashboard` and `/demo` from listing calls until the dashboard sends the token.
+On a public deployment, setting `KAVALIS_OWNER_TOKEN` also locks `/dashboard` and the demo's dashboard for every visitor who does not have the token.
 
 ## Install as a phone app
 
