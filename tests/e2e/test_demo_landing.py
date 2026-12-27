@@ -49,5 +49,6 @@ def test_the_demo_names_no_bulbul_version_the_setting_could_change():
 
     assert sarvam.TTS_MODEL.startswith("bulbul:")  # another family needs a new label
     assert "<strong>Bulbul</strong>" in demo
+    assert "briefing, comparison, optional set lines" in demo  # expressive mode
     assert "Bulbul v3" not in demo  # KAVALIS_LIVE_VOICE moves the replies to Bulbul v4 Flash
     assert "scammer" not in demo  # one sample caller is a genuine delivery
