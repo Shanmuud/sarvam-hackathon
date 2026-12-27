@@ -81,3 +81,25 @@ def test_a_failed_briefing_can_be_tried_again(page, serve):
     expect(item.locator(".briefing-text")).to_have_text("Briefing in hi-IN")
     expect(item.locator(".briefing-status")).to_have_text("")
     expect(listen).to_contain_text("Listen for Amma / Papa")
+
+# ---------- 1930 or Chakshu ----------
+
+def test_a_scam_offers_1930_or_chakshu_with_when_to_use_each(page, serve):
+    backend, base_url = serve()
+    backend.put(make_call())
+    open_dashboard(page, base_url)
+
+    evidence = open_history(page).locator(".evidence")
+
+    money, nothing = evidence.locator(".choice").nth(0), evidence.locator(".choice").nth(1)
+    expect(money.get_by_role("link", name="Money already sent? Call 1930 now")).to_have_attribute("href", "tel:1930")
+    expect(money.get_by_role("link", name="cybercrime.gov.in")).to_have_attribute("href", "https://cybercrime.gov.in/")
+    expect(money.locator("p")).to_contain_text("money has left")
+    expect(nothing.get_by_role("link", name="Nothing lost? Report the number on Chakshu")).to_have_attribute(
+        "href", "https://sancharsaathi.gov.in/sfc/")
+    expect(nothing.locator("p")).to_contain_text("no money")
+    for link in evidence.locator("a").all():
+        assert height_of(link) >= 48
+        if link.get_attribute("href").startswith("https:"):
+            assert link.get_attribute("target") == "_blank"
+            assert "noopener" in link.get_attribute("rel")

@@ -471,9 +471,12 @@ a.btn { display: flex; align-items: center; justify-content: center; color: var(
 .evidence { margin-top: var(--space-4); padding: var(--space-3); border: 2px solid var(--scam); border-radius: var(--radius); background: var(--card); }
 .evidence .panel-title { margin: 0 0 var(--space-2); }
 .evidence-text { margin: 0; padding: var(--space-3); border-radius: var(--radius-m); background: var(--bg); font: inherit; font-size: var(--text-m); white-space: pre-wrap; overflow-wrap: anywhere; }
-.evidence-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
-.evidence-actions .btn { display: flex; flex: 1 1 14rem; justify-content: center; align-items: center; padding: var(--space-2) var(--space-3); color: var(--ink); text-align: center; text-decoration: none; }
-.evidence-actions .btn-call { border-color: var(--scam); background: var(--scam); color: var(--white); }
+.choice { margin-bottom: var(--space-3); padding-bottom: var(--space-3); border-bottom: 1px solid var(--line); }
+.choice p { margin: var(--space-1) 0; color: var(--muted); font-size: var(--text-m); }
+.evidence .btn { display: flex; justify-content: center; align-items: center; width: 100%; padding: var(--space-2) var(--space-3); text-align: center; }
+.evidence a.btn-call { border-color: var(--scam); background: var(--scam); color: var(--white); }
+.evidence-head { margin: 0 0 var(--space-2); font-size: var(--text-m); }
+.evidence-text + .btn { margin-top: var(--space-2); }
 .evidence-status:not(:empty) { margin-top: var(--space-2); font-size: var(--text-m); }
 
 .no-hangup .hangup-control, .no-retry .retry, .no-briefing .briefing { display: none !important; }

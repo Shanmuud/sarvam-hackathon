@@ -283,9 +283,10 @@ def test_mock_mode_replays_the_story_and_reaches_the_evidence_card(page, serve):
     for part in ("Claims to be BlueDart courier 'Ramesh'", "Asked for an OTP to release a parcel",
                  "Verdict: Scam", "mee phone ki OTP vachindi", "26 Dec 2026"):
         expect(report).to_contain_text(part)
-    expect(evidence.get_by_role("link", name="Call 1930 cyber helpline")).to_have_attribute("href", "tel:1930")
-    expect(evidence.get_by_role("link", name="Report on Sanchar Saathi (Chakshu)")).to_have_attribute(
-        "href", "https://sancharsaathi.gov.in/")
+    expect(evidence.get_by_role("link", name="Money already sent? Call 1930 now")).to_have_attribute(
+        "href", "tel:1930")
+    expect(evidence.get_by_role("link", name="Nothing lost? Report the number on Chakshu")).to_have_attribute(
+        "href", "https://sancharsaathi.gov.in/sfc/")
 
     card.get_by_label("తెలుగు").check()
     card.locator(".listen").click()
