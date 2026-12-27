@@ -12,7 +12,7 @@ import threading
 
 import requests
 
-log = logging.getLogger("haanji")
+log = logging.getLogger("kavalis")
 
 API = "https://api.sarvam.ai"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -20,6 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 CHAT_MODEL = "sarvam-105b"
 LIVE_CHAT_MODEL = "sarvam-105b-conversations"  # tuned for real-time dialogue, no reasoning
 TTS_MODEL = "bulbul:v3"
+TTS_SPEAKER = "ishita"  # a female Bulbul v3 voice: the agent is a woman
 STT_MODEL = "saaras:v4"
 DECISION_MODEL = "sarvam-prism"
 TRANSLATE_MODEL = "mayura:v1"
@@ -138,15 +139,15 @@ def translate(text: str, target_language: str) -> str:
 
 
 def tts(text: str, language: str, cache_dir: pathlib.Path) -> str:
-    """Base64 wav for text. Cached on disk by (text, language) to save credits."""
-    digest = hashlib.sha256(f"{language}\n{text}".encode("utf-8")).hexdigest()
+    """Base64 wav for text. Cached on disk by (voice, language, text) to save credits."""
+    digest = hashlib.sha256(f"{TTS_MODEL}\n{TTS_SPEAKER}\n{language}\n{text}".encode("utf-8")).hexdigest()
     cached = cache_dir / f"{digest}.wav"
     if cached.exists():
         return base64.b64encode(cached.read_bytes()).decode("ascii")
 
     data = _post(
         "/text-to-speech",
-        json={"text": text, "target_language_code": language, "model": TTS_MODEL},
+        json={"text": text, "target_language_code": language, "model": TTS_MODEL, "speaker": TTS_SPEAKER},
     )
     try:
         audio_b64 = data["audios"][0]

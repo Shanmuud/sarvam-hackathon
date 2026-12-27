@@ -1,6 +1,8 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# Haan Ji
+# Kavalis
+
+**Kavalis — AI call shield for Indian families, powered by Sarvam AI.**
 
 An AI agent that answers your missed calls, talks to the caller in their language (Hindi, Telugu, English, code-mixed), finds out who they are and what they want, and tags the call **Genuine**, **Spam** or **Scam** with a two-line summary.
 
@@ -27,11 +29,11 @@ uvicorn server.app:app --timeout-graceful-shutdown 2
 - Caller page: <http://127.0.0.1:8000/caller>
 - Owner dashboard: <http://127.0.0.1:8000/dashboard> (add `?mock=1` for a scripted demo that needs no key)
 
-`--timeout-graceful-shutdown` lets the server stop while a dashboard is still listening to `/api/events`. Run one server process (no `--workers`): call state lives in memory, mirrored to `server/data/calls.json`. Set `HAANJI_DATA_DIR` to move it.
+`--timeout-graceful-shutdown` lets the server stop while a dashboard is still listening to `/api/events`. Run one server process (no `--workers`): call state lives in memory, mirrored to `server/data/calls.json`. Set `KAVALIS_DATA_DIR` (or `HAANJI_DATA_DIR`) to move it.
 
 ### Security settings
 
-Set these as environment variables. With none set the app is in demo mode: anyone who can reach it can read transcripts, so keep it on localhost or set an owner token.
+Set these as environment variables. Each `HAANJI_*` name also has a `KAVALIS_*` alias (`KAVALIS_OWNER_TOKEN`, …), which is read first. With none set the app is in demo mode: anyone who can reach it can read transcripts, so keep it on localhost or set an owner token.
 
 | Variable | Default | Effect |
 |---|---|---|
@@ -65,14 +67,14 @@ In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `p
 
 ## Sarvam products
 
-| Product | API | Job in Haan Ji |
+| Product | API | Job in Kavalis |
 |---|---|---|
 | Saaras v4 (speech-to-text) | `POST /speech-to-text` | Transcribes each caller turn and detects the language, with scam words passed as `keyterms` |
 | sarvam-105b-conversations (chat) | `POST /v1/chat/completions` | Holds the conversation |
 | sarvam-105b (chat) | `POST /v1/chat/completions` | Writes who / what / two-line summary, backup judge |
 | Sarvam Prism (Decisions API) | `POST /v2/systemone` | Live scam risk and its reason on every turn; final genuine / spam / scam verdict with probabilities |
 | Sarvam Translate (Mayura v1) | `POST /translate` | Puts the owner's message into the caller's language |
-| Bulbul v3 (text-to-speech) | `POST /text-to-speech` | Speaks the agent's replies, cached by text and language |
+| Bulbul v3 (text-to-speech) | `POST /text-to-speech` | Speaks the agent's lines in a female voice (`ishita`), cached by voice, language and text |
 | Bulbul v4 Flash (text-to-speech) | `POST /text-to-speech` | Tone-aware voice and the "before" side of the voice comparison |
 | Sarvam's latest TTS model | `POST /text-to-speech` | Speaks the parent briefing, and the "after" side of the comparison |
 
@@ -89,20 +91,22 @@ In PowerShell, set the variable first: `$env:E2E = "1"; pytest tests/e2e -s`. `p
 
 The tone is not yet applied to live call turns.
 
+Every line of a live call goes through `voice.say`. For Hindi audio it spells the product name कवालिस, because Bulbul v3 reads the Latin spelling as something else; the transcript still shows "Kavalis".
+
 **Listen for Amma/Papa.** `POST /api/calls/{id}/briefing` sums a finished call up in two sentences, translates them into Hindi, Telugu or Tamil with Sarvam Translate, and speaks them with Sarvam's latest TTS model: cheerful for a genuine call, a sigh and then reassurance for a scam. It is cached per call and language, and remade if the voice setup changes.
 
 **Compare voices.** `GET /api/demo/tts-compare?sample=hinglish|hindi|telugu` speaks a fixed line with both models and reports each one's latency. It takes no other text, and results are cached on disk.
 
 The model is chosen by `SARVAM_EXPRESSIVE_TTS_MODEL` (environment or `.env`). Without it, the briefing is spoken by Bulbul v4 Flash with expression tags stripped, the comparison answers `503`, and the bench times Flash only. `script/test_fast` runs `script/leak_guard.py`, which fails if a private value from `.env` is tracked or staged.
 
-`python scripts/bench_tts.py` times both voices on 12 hard telephony lines and writes `BETA_FEEDBACK.md` (gitignored). It spends credits, so it only runs by hand. Request IDs and API warnings are logged to `data/tts_beta_log.jsonl`.
+`python scripts/bench_tts.py` times both voices on 12 hard telephony lines and writes `BETA_FEEDBACK.md` and both voices' clips under `data/bench/` (both gitignored). It spends credits, so it only runs by hand. Request IDs and API warnings are logged to `data/tts_beta_log.jsonl`.
 
 ## API contract
 
 | Method and path | Request | Response |
 |---|---|---|
-| `POST /api/calls` | none | `{call_id, reply_text, reply_audio_b64, language}` (greeting: "Haan ji, main Kavalis AI assistant bol rahi hoon. Kaun bol raha hai?") |
-| `POST /api/calls/{id}/turn` | multipart field `audio` (webm/opus or wav, up to 30 s) | `{caller_text, language, reply_text, reply_audio_b64, done}` |
+| `POST /api/calls` | none | `{call_id, reply_text, reply_audio_b64, reply_audio_mime, language}` (greeting: "Haan ji, main Kavalis AI assistant bol rahi hoon. Kaun bol raha hai?") |
+| `POST /api/calls/{id}/turn` | multipart field `audio` (webm/opus or wav, up to 30 s) | `{caller_text, language, reply_text, reply_audio_b64, reply_audio_mime, done}` |
 | `POST /api/calls/{id}/owner_message` | JSON `{text}`, up to 500 characters | `call` |
 | `POST /api/calls/{id}/end` | none | `call`; with an owner token set, a request without it gets only `{call_id, status}` |
 | `POST /api/calls/{id}/hangup` | `{}` | `call` (owner). The caller's next turn is answered with a warning in their language and `done: true` |
@@ -132,7 +136,7 @@ call = {
 - `live_risk` is `null` until the first caller turn with words. If Prism fails, the last value stays and the turn carries on.
 - Prism runs alongside the reply, so its score makes the agent careful from the next turn. For the current turn, a local keyword check (OTP, PIN, AnyDesk, `*401#`, "kisi ko mat batana", …) does that.
 - `owner_message` queues the message and returns at once, also during a turn. The next turn's `reply_text` is the message in the caller's language (translated unless it is visibly in it already), and the transcript gets an `owner` line (as typed) followed by the `agent` line (as spoken). If translating or speaking it fails, the agent replies as usual and the message is retried on the next turn, at most twice. After that it leaves the queue and appears in the transcript as an `owner` line with `failed: true`; it was never spoken. A message still pending when the call ends was never delivered either.
-- `reply_audio_b64` is a base64 wav. `language` is a BCP-47 code such as `hi-IN`. `started_at` and `ts` are ISO 8601 UTC.
+- `reply_audio_b64` is base64 audio and `reply_audio_mime` is its type (`audio/wav`). Every spoken line is made by `voice.say` in `server/voice.py`. `language` is a BCP-47 code such as `hi-IN`. `started_at` and `ts` are ISO 8601 UTC.
 - `live_risk.reason` names the most serious sign Prism sees: OTP/PIN, money, identity details, threats, an unproven official claim, a sales pitch, a doorstep delivery OTP (uncertain: the agent asks which shop and what item, and the scam score is held at 0.45 unless anything else is wrong), secrecy or isolation, a remote-access app, a call-forwarding code, a "safe custody" account, entering a PIN to receive money, or a contraband parcel.
 - A call gets at most 12 turns, counting silent and failed ones: the last is answered with a goodbye and ends it. `/end` tries a failed summary at most three times in all; `/summary/retry` always tries.
 - `done: true` means the agent has said goodbye (at the latest on the 4th caller turn). The call is `ended` right away and the server summarises it after sending the reply. `POST /end` then waits until the summary is ready.

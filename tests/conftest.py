@@ -10,7 +10,7 @@ from server import sarvam
 @pytest.fixture(autouse=True)
 def no_ambient_settings(monkeypatch):
     for name in list(os.environ):
-        if name.startswith("HAANJI_"):
+        if name.startswith(("HAANJI_", "KAVALIS_")):
             monkeypatch.delenv(name)
 
 

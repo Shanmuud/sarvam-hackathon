@@ -1,4 +1,4 @@
-/* Haan Ji caller page. States: idle → connecting → speaking ⇄ ready → recording → thinking → … → idle. */
+/* Kavalis caller page. States: idle → connecting → speaking ⇄ ready → recording → thinking → … → idle. */
 (() => {
   'use strict';
 
@@ -94,11 +94,11 @@
 
   const STATE_TEXT = {
     connecting: ['Ringing…', ''],
-    speaking: ['Haan Ji is speaking…', 'Hold the mic to reply'],
+    speaking: ['Kavalis is speaking…', 'Hold the mic to reply'],
     clip: ['Sample caller is speaking…', 'Hold the mic to take over'],
     ready: ['Your turn', 'Hold to talk'],
     recording: ['Listening…', 'Release to send'],
-    thinking: ['Haan Ji is thinking…', 'One moment'],
+    thinking: ['Kavalis is thinking…', 'One moment'],
     closing: ['Ending the call…', ''],
   };
 
@@ -123,7 +123,7 @@
     const line = document.createElement('li');
     line.className = `line line-${who}`;
     const name = document.createElement('small');
-    name.textContent = who === 'agent' ? 'Haan Ji' : 'You';
+    name.textContent = who === 'agent' ? 'Kavalis' : 'You';
     const body = document.createElement('span');
     body.dir = 'auto';
     body.textContent = text;
@@ -287,7 +287,7 @@
       await speak(current, data);
     } catch (error) {
       console.warn('Could not start the call:', error.message);
-      if (call === current) endCall('Could not reach Haan Ji. Please try again.');
+      if (call === current) endCall('Could not reach Kavalis. Please try again.');
     }
   }
 
@@ -296,7 +296,7 @@
     setLanguage(reply.language);
     if (reply.reply_text) addLine('agent', reply.reply_text);
 
-    if (reply.done) setState('closing', 'Haan Ji is speaking…');
+    if (reply.done) setState('closing', 'Kavalis is speaking…');
     else setState('speaking');
 
     // In mock mode the demo presses the mic at this time, to keep both phones in step.

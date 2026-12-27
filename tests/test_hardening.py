@@ -3,7 +3,7 @@ import logging
 
 import pytest
 
-from server import agent
+from server import agent, voice
 from tests.test_app import (  # noqa: F401  (fake and client are fixtures)
     client, end, fake, get_call, say, start, system_prompt,
 )
@@ -78,7 +78,7 @@ def test_the_backup_judge_is_told_the_same(client, fake):
 def test_the_greeting_says_it_is_an_ai(client, fake):
     greeting = start(client)["reply_text"]
     assert greeting == "Haan ji, main Kavalis AI assistant bol rahi hoon. Kaun bol raha hai?"
-    assert fake.bodies("/text-to-speech")[0]["text"] == greeting
+    assert fake.bodies("/text-to-speech")[0]["text"] == voice.spoken_form(greeting, "hi-IN")
 
 
 @pytest.mark.parametrize("language, rule", [
@@ -159,7 +159,7 @@ def test_a_502_does_not_repeat_what_sarvam_said(client, fake, caplog, path, stat
     call_id = start(client)["call_id"]
     fake.reply = {"reply": "upstream-secret-detail", "done": False}
     setattr(fake, path, status)
-    with caplog.at_level(logging.WARNING, logger="haanji"):
+    with caplog.at_level(logging.WARNING, logger="kavalis"):
         r = say(client, call_id)
     assert r.status_code == 502
     assert r.json() == {"detail": f"Sarvam request failed (HTTP {status})"}

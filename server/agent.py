@@ -1,4 +1,4 @@
-"""How Haan Ji talks, and how a finished call is summarised and judged."""
+"""How Kavalis talks, and how a finished call is summarised and judged."""
 import json
 import logging
 import math
@@ -7,10 +7,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 from server import keywords, sarvam
 
-log = logging.getLogger("haanji")
+log = logging.getLogger("kavalis")
 
 # For Sarvam requests that can run side by side. A job here must not wait on another job here.
-POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix="haanji")
+POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix="kavalis")
 
 GREETING = "Haan ji, main Kavalis AI assistant bol rahi hoon. Kaun bol raha hai?"
 DEFAULT_LANGUAGE = "hi-IN"
@@ -44,14 +44,16 @@ SCRIPTS = {
 REPEAT = {
     "hi-IN": "माफ़ कीजिए, आवाज़ नहीं आई। एक बार फिर बोलिए?",
     "te-IN": "క్షమించండి, వినపడలేదు. మళ్ళీ చెప్తారా?",
+    "ta-IN": "மன்னிக்கவும், சரியாகக் கேட்கவில்லை. மீண்டும் சொல்ல முடியுமா?",
     "en-IN": "Sorry, I didn't catch that. Could you say it again?",
 }
 
 # Spoken when the owner hangs up on the caller. Other languages are translated from English.
 HANGUP_WARNING = {
-    "en-IN": "Please don't call again. Banks and police never ask for an OTP on the phone. This call has been reported.",
-    "hi-IN": "कृपया दोबारा कॉल न करें। बैंक और पुलिस फ़ोन पर कभी OTP नहीं माँगते। इस कॉल की रिपोर्ट कर दी गई है।",
-    "te-IN": "దయచేసి మళ్ళీ కాల్ చేయకండి. బ్యాంక్ మరియు పోలీసులు ఫోన్‌లో ఎప్పుడూ OTP అడగరు. ఈ కాల్ రిపోర్ట్ చేయబడింది.",
+    "en-IN": "Please don't call again. Banks and police never ask for an OTP on the phone. Your words have been noted for a fraud report.",
+    "hi-IN": "कृपया दोबारा कॉल न करें। बैंक और पुलिस फ़ोन पर कभी OTP नहीं माँगते। आपकी बातें धोखाधड़ी की रिपोर्ट के लिए नोट कर ली गई हैं।",
+    "te-IN": "దయచేసి మళ్ళీ కాల్ చేయకండి. బ్యాంక్ మరియు పోలీసులు ఫోన్‌లో ఎప్పుడూ OTP అడగరు. మోసం ఫిర్యాదు కోసం మీ మాటలు నమోదు చేయబడ్డాయి.",
+    "ta-IN": "தயவுசெய்து மீண்டும் அழைக்காதீர்கள். வங்கியோ காவல்துறையோ ஃபோனில் ஒருபோதும் OTP கேட்காது. மோசடிப் புகாருக்காக நீங்கள் சொன்னவை குறித்துக்கொள்ளப்பட்டன.",
 }
 
 # The caller's words go to the models inside this tag, with this said about it.
@@ -63,11 +65,12 @@ STYLE = "Reply in {language}, the way people speak it on the phone. Mixing in En
 # The greeting is Hinglish, and the model copies it unless told this plainly.
 ENGLISH_STYLE = "Reply in English only. The greeting was in Hindi, but this caller speaks English: use no Hindi words."
 
-SYSTEM_PROMPT = """You are Haan Ji, an AI agent answering a missed call for the phone's owner, who is busy.
+SYSTEM_PROMPT = """You are Kavalis, an AI agent answering a missed call for the phone's owner, who is busy.
 Your only job: find out who is calling and why.
 
 Rules:
 - {style}
+- You are a woman: where the language marks gender, use feminine forms for yourself (Hindi: "bol rahi hoon", "samajh gayi").
 - 1 or 2 short sentences. No lists, no emojis; your words are read aloud.
 - Never share personal information, OTPs, PINs, passwords, addresses or bank details, and never confirm any the caller reads out. You may take a message, nothing else.
 - Never promise payment, a purchase or an action on the owner's behalf.
@@ -90,8 +93,9 @@ CAUTION = (
 )
 
 GOODBYE = {
-    "hi-IN": "ठीक है, मैं आपका संदेश पहुँचा दूँगा। धन्यवाद।",
+    "hi-IN": "ठीक है, मैं आपका संदेश पहुँचा दूँगी। धन्यवाद।",
     "te-IN": "సరే, మీ సందేశం చెప్తాను. ధన్యవాదాలు.",
+    "ta-IN": "சரி, உங்கள் செய்தியைச் சொல்லிவிடுகிறேன். நன்றி.",
     "en-IN": "Alright, I'll pass your message on. Thank you.",
 }
 
@@ -344,11 +348,38 @@ def _questions() -> dict:
     }
 
 
-def assess(transcript: list[dict]) -> dict | None:
-    """Live risk of a call in progress: {genuine, spam, scam, reason}. None if Prism fails."""
+def _signals(answers: dict, extra: dict) -> dict:
+    """{qid: {choice, probabilities}} for each extra question Prism answered usably."""
+    signals = {}
+    for qid, question in extra.items():
+        try:
+            choice = answers[qid]["choice"]
+            probabilities = {
+                option: float(value)
+                for option, value in answers[qid]["probabilities"].items()
+                # NaN would reach calls.json as a bare NaN, which is not JSON.
+                if option in question["criteria"] and math.isfinite(float(value))
+            }
+            if choice in question["criteria"] and probabilities:
+                signals[qid] = {"choice": choice, "probabilities": probabilities}
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            continue
+    return signals
+
+
+def assess(transcript: list[dict], extra: dict | None = None) -> dict | None:
+    """Live risk of a call in progress: {genuine, spam, scam, reason}. None if Prism fails.
+
+    extra is more Prism yes/no questions, {qid: {"instructions": str, "criteria": {...}}}, asked in
+    the same request. Their answers come back under "signals". "verdict" and "flag" are taken.
+    """
+    questions = _questions()
+    if extra is not None:
+        extra = {qid: question for qid, question in extra.items() if qid not in questions}
+        questions |= {qid: {"type": "choice", **question} for qid, question in extra.items()}
     try:
         answers = sarvam.decide_many(
-            _as_text(_without_owner(transcript)), _questions(), LIVE_RISK_TIMEOUT
+            _as_text(_without_owner(transcript)), questions, LIVE_RISK_TIMEOUT
         )
         verdict = answers["verdict"]
         _, scores = _verdict_from(verdict.get("choice"), verdict.get("probabilities"))
@@ -362,7 +393,10 @@ def assess(transcript: list[dict]) -> dict | None:
         flag = reason = ""
     if flag == "delivery_otp" and keywords.flag(transcript) == "delivery_otp":
         scores = _soften(scores)
-    return {**scores, "reason": reason}
+    risk = {**scores, "reason": reason}
+    if extra is not None:
+        risk["signals"] = _signals(answers, extra)
+    return risk
 
 
 def _judge(conversation: str, delivery: bool = False) -> tuple[str, dict]:

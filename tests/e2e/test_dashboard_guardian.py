@@ -458,7 +458,7 @@ def test_warn_and_hang_up_calls_the_endpoint_and_says_what_happens(page, serve):
     backend.put(make_call(status="live", verdict=None))
     open_dashboard(page, base_url)
     alert = page.locator("#alert")
-    expect(alert).to_contain_text("Haan Ji will warn the caller and end the call")
+    expect(alert).to_contain_text("Kavalis will warn the caller and end the call")
 
     page.locator("#hangup").click()
 
@@ -508,7 +508,7 @@ def test_hang_up_stays_reachable_after_the_alert_is_dismissed(page, serve):
     expect(page.locator("#alert")).to_be_hidden()
     button = page.locator("#live .live-hangup button")
     expect(button).to_be_focused()
-    expect(page.locator("#live .live-hangup")).to_contain_text("Haan Ji will warn the caller and end the call")
+    expect(page.locator("#live .live-hangup")).to_contain_text("Kavalis will warn the caller and end the call")
     assert height_of(button) >= 48
     look = button.evaluate("node => [getComputedStyle(node).color, getComputedStyle(node).backgroundColor]")
     assert look == ["rgb(255, 255, 255)", "rgb(200, 30, 30)"], "white text needs the red behind it"
@@ -1255,7 +1255,7 @@ def test_a_scam_alert_also_sends_a_notification_when_allowed(page, serve):
     open_dashboard(page, base_url)
 
     expect(page.locator("#alert")).to_be_visible()
-    assert page.evaluate("window.sent") == [["Haan Ji: likely scam call in progress", "c1"]]
+    assert page.evaluate("window.sent") == [["Kavalis: likely scam call in progress", "c1"]]
 
 
 def test_a_finished_warning_covered_by_a_live_one_returns_after_it(page, serve):
@@ -1388,7 +1388,7 @@ def test_a_message_still_on_its_way_at_hang_up_is_not_promised(page, serve):
     page.locator("#live .quick-reply").first.click()  # the server takes 0.3 s to answer
     page.locator("#hangup").click()
 
-    expect(page.locator("#toast")).to_have_text("The call is ending, so Haan Ji may not say it")
+    expect(page.locator("#toast")).to_have_text("The call is ending, so Kavalis may not say it")
 
 
 # ---------- screen readers and the keyboard ----------
@@ -1607,7 +1607,7 @@ def test_the_toast_is_on_the_page_before_it_has_anything_to_say(page, serve):
 
     open_history(page).locator(".btn-block").click()
 
-    expect(toast).to_have_text("Caller blocked")
+    expect(toast).to_have_text("Marked as blocked on this device only. It does not stop their calls.")
     assert height_of(toast) > 20
 
 

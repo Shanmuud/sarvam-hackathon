@@ -12,7 +12,7 @@ function createMock() {
 
   // Seconds from page load.
   const CHIP_AT = 23; // If no reply has been sent by now, the demo presses one itself.
-  const RELAY_AT = 27; // Haan Ji speaks the owner's reply.
+  const RELAY_AT = 27; // Kavalis speaks the owner's reply.
   const ENDS_AT = 37;
   const SUMMARY_AT = 39;
   const beats = [
@@ -31,7 +31,7 @@ function createMock() {
     { t: 35, role: 'caller', risk: [0.97, 'threatens police action'], text: 'Sir, lekapothe parcel police ki velthundi!' },
     { t: ENDS_AT, role: 'agent', text: 'Sare andi, mee message owner ki cheptanu. Namaskaram.' },
   ];
-  const WARNING = 'Malli call cheyakandi. Bank kaani police kaani phone lo OTP adagaru. Ee call report chestunnamu.';
+  const WARNING = 'Malli call cheyakandi. Bank kaani police kaani phone lo OTP adagaru. Mosam phiryadu kosam mee matalu note chesamu.';
 
   // The demo has no translator: typed messages are spoken as written.
   const translations = {
@@ -48,7 +48,7 @@ function createMock() {
       started_at: ago(38),
       language: 'hi-IN',
       transcript: [
-        agent('नमस्ते, मैं Haan Ji हूँ। आप किस बारे में कॉल कर रहे हैं?'),
+        agent('नमस्ते, मैं Kavalis हूँ। आप किस बारे में कॉल कर रहे हैं?'),
         caller('आपका grocery order लेकर गेट पर खड़ा हूँ।'),
         agent('ठीक है, कृपया guard के पास छोड़ दीजिए। मैं बता दूँगी।'),
       ],
@@ -57,7 +57,7 @@ function createMock() {
         what: 'Waiting at the gate with your grocery order',
         verdict: 'genuine',
         confidence: { genuine: 0.94, spam: 0.04, scam: 0.02 },
-        two_line: 'A delivery rider came with your grocery order.\nHaan Ji asked them to leave it with the guard.',
+        two_line: 'A delivery rider came with your grocery order.\nKavalis asked them to leave it with the guard.',
       },
     },
     {
@@ -65,7 +65,7 @@ function createMock() {
       started_at: ago(142),
       language: 'en-IN',
       transcript: [
-        agent('Hello, this is Haan Ji. May I know why you are calling?'),
+        agent('Hello, this is Kavalis. May I know why you are calling?'),
         caller('We have a pre-approved personal loan of five lakh rupees for you.'),
         agent('The owner is not interested. Please remove this number from your list.'),
       ],
@@ -82,7 +82,7 @@ function createMock() {
       started_at: ago(1310),
       language: 'ta-IN',
       transcript: [
-        agent('வணக்கம், நான் Haan Ji. என்ன விஷயமாக அழைக்கிறீர்கள்?'),
+        agent('வணக்கம், நான் Kavalis. என்ன விஷயமாக அழைக்கிறீர்கள்?'),
         caller('Clinic-ல இருந்து பேசுறோம். நாளைக்கு காலை 10:30 appointment இருக்கு.'),
         agent('சரி, உரிமையாளரிடம் சொல்கிறேன். நன்றி.'),
       ],
@@ -101,7 +101,7 @@ function createMock() {
     what: 'Asked for an OTP to release a parcel',
     verdict: 'scam',
     confidence: { genuine: 0.01, spam: 0.03, scam: 0.96 },
-    two_line: 'A caller claiming to be from BlueDart asked for your OTP.\nHaan Ji refused. Do not call back or share any code.',
+    two_line: 'A caller claiming to be from BlueDart asked for your OTP.\nKavalis refused. Do not call back or share any code.',
   };
 
   function courierCall() {
@@ -110,7 +110,7 @@ function createMock() {
 
     const until = hungUpAt ?? Math.min(now, ENDS_AT);
     const played = beats.filter((beat) => beat.t <= until);
-    // Like the server: from the relay on, Haan Ji's next line carries the waiting replies, translated.
+    // Like the server: from the relay on, Kavalis's next line carries the waiting replies, translated.
     let waiting = [...sent];
     const transcript = [];
     for (const beat of played) {
@@ -143,9 +143,9 @@ function createMock() {
 
   const briefings = {
     scam: {
-      'hi-IN': 'अम्मा, पापा, घबराइए मत। एक आदमी ने कूरियर वाला बनकर OTP माँगा था। Haan Ji ने कुछ नहीं बताया।',
-      'te-IN': 'అమ్మా, నాన్నా, కంగారు పడకండి. ఒకరు కొరియర్ అని చెప్పి OTP అడిగారు. Haan Ji ఏమీ చెప్పలేదు.',
-      'ta-IN': 'அம்மா, அப்பா, கவலைப்படாதீர்கள். ஒருவர் கூரியர் என்று சொல்லி OTP கேட்டார். Haan Ji எதுவும் சொல்லவில்லை.',
+      'hi-IN': 'अम्मा, पापा, घबराइए मत। एक आदमी ने कूरियर वाला बनकर OTP माँगा था। Kavalis ने कुछ नहीं बताया।',
+      'te-IN': 'అమ్మా, నాన్నా, కంగారు పడకండి. ఒకరు కొరియర్ అని చెప్పి OTP అడిగారు. Kavalis ఏమీ చెప్పలేదు.',
+      'ta-IN': 'அம்மா, அப்பா, கவலைப்படாதீர்கள். ஒருவர் கூரியர் என்று சொல்லி OTP கேட்டார். Kavalis எதுவும் சொல்லவில்லை.',
     },
     safe: {
       'hi-IN': 'अम्मा, पापा, इस कॉल में धोखे का कोई संकेत नहीं मिला। फिर भी OTP या PIN किसी को न बताएँ।',
